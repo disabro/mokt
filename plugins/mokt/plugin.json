@@ -1,0 +1,52 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mokt",
+  "version": "1.0.0",
+  "description": "Lets your AI agent capture web pages with their styles, images and interactive states, and recreate them in your project. Runs locally: no server, no accounts, no telemetry.",
+  "author": {
+    "name": "Denis Zhelonkin",
+    "url": "https://mokt.dev"
+  },
+  "homepage": "https://mokt.dev",
+  "repository": "https://github.com/disabro/mokt",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "web",
+    "design",
+    "html",
+    "css",
+    "screenshots",
+    "chrome",
+    "figma"
+  ],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/mokt/SKILL.md",
+      "interface": {
+        "displayName": "Mokt",
+        "shortDescription": "Recreate web pages locally",
+        "longDescription": "Mokt lets your agent study a web page the way a developer would and rebuild it in your project. It opens the page in a separate Chrome window on your computer, captures the page with its styles, fonts and images as a working HTML file, takes PNG screenshots of the page or a block at the width you need, records hover and click states, and compares your build with the original. Everything runs on your computer: Mokt has no server, no accounts and no telemetry. Results are saved to ~/Downloads/mokt. Needs Node.js 22 or newer and Google Chrome.",
+        "developerName": "Denis Zhelonkin",
+        "category": "Developer tools",
+        "capabilities": [
+          "Capture a web page as a working HTML file",
+          "PNG screenshots of a page or a block",
+          "Hover and click states",
+          "Compare a build with the original page"
+        ],
+        "websiteURL": "https://mokt.dev",
+        "supportURL": "https://mokt.dev/support/",
+        "privacyPolicyURL": "https://mokt.dev/privacy/",
+        "termsOfServiceURL": "https://mokt.dev/terms/",
+        "defaultPrompt": [
+          "Capture the pricing section of this page and rebuild it in my project",
+          "Take PNG screenshots of my landing at 375 and 1440 px",
+          "Compare my local build with the live page and list the differences"
+        ],
+        "brandColor": "#C4562E",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/logo.png"
+      }
+    }
+  }
+}

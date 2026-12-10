@@ -16,8 +16,8 @@ Mokt runs on your computer, with no servers of its own: captures stay with you.
 | You want to | Get |
 |---|---|
 | Let an AI agent (Claude Code, Cowork, Codex) capture sites for you | [Mokt for Claude](plugins/mokt) |
-| Capture sites by hand in Chrome, or let the agent work in your own Chrome | [Mokt for Chrome](extension) — coming soon |
-| Move layouts between Figma and the web | [Mokt for Figma](figma-plugin) — coming soon |
+| Capture sites by hand in Chrome, or let the agent work in your own Chrome | Mokt for Chrome — coming soon |
+| Move layouts between Figma and the web | Mokt for Figma — coming soon |
 
 ## Mokt for Claude — quick start
 
