@@ -986,7 +986,7 @@ const TOOLS = [
   },
   {
     name: 'page',
-    description: 'The whole page as one HTML file — the DOM as it is on screen now, all CSS, images and fonts inlined, scripts removed. '
+    description: 'The whole page as one HTML file — the DOM as it is on screen now, all CSS, images and fonts inlined, open shadow DOM kept (declarative shadow DOM), scripts removed. '
       + 'A finished local copy for the user to view and review (what Save Page As gives, but complete); the base of a stand: the file opens without the site, you refine it and show it to developers. '
       + 'The user wants it at a given path — pass the absolute file path as out (e.g. /home/me/project/out/index.html; a relative path counts from the server folder, not yours): it is written under exactly that name, with its resources next to it and working links; '
       + 'do not move or rename the file or its resources afterwards (a bare folder as out gives _src-<name>.html). '

@@ -81,7 +81,7 @@ async function pageLossCheck(o) {
   const bgLoads = async (url) => new Promise((r) => { const im = new Image(); const t = setTimeout(() => r(false), 3000); im.onload = () => { clearTimeout(t); r(true) }; im.onerror = () => { clearTimeout(t); r(false) }; im.src = url })
   for (const [id, s] of Object.entries(spec)) {
     const e = document.querySelector('[data-mg-l="' + id + '"]')
-    if (!e) { add(id, s, 'element', 'present', 'missing', 'element did not make it into the stand (shadow DOM, iframe, canvas, or added by a script later)'); continue }
+    if (!e) { add(id, s, 'element', 'present', 'missing', 'element did not make it into the stand (closed shadow DOM, iframe, canvas, or added by a script later)'); continue }
     const cs = getComputedStyle(e), r = e.getBoundingClientRect()
     if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity < 0.02) { add(id, s, 'visibility', 'visible', cs.display === 'none' ? 'display: none' : cs.visibility === 'hidden' ? 'visibility: hidden' : 'opacity ' + cs.opacity, 'element is hidden in the stand — wrong state (captured after duo, a closing class) or the rule that shows it did not carry over'); continue }
     if (s.eo !== undefined && s.eo > 0.5) {

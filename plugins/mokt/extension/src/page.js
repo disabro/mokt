@@ -84,10 +84,10 @@ async function moktPage(opts) {
   const pair = new Map()
   for (let i = 0; i < src.length; i++) pair.set(src[i], dst[i])
 
-  // листы: каждый <style>/<link> — на месте, текстом всех правил из CSSOM
+  // листы: каждый <style>/<link> — на месте, текстом всех правил из CSSOM (документа и каждого shadow root)
   let sheets = 0, foreign = 0
   const replaced = new Set()
-  for (const sheet of document.styleSheets) {
+  const swapSheets = (list) => { for (const sheet of list) {
     const own = sheet.ownerNode, c = own && pair.get(own)
     if (!c || drop.has(own) || !own.closest || own.parentElement === root) continue
     const st = document.createElement('style')
@@ -104,42 +104,70 @@ async function moktPage(opts) {
     c.replaceWith(st)
     replaced.add(own)
     sheets++
-  }
-  // constructable stylesheets документа — в конец <head>
+  } }
+  swapSheets(document.styleSheets)
+  // constructable stylesheets (adoptedStyleSheets) — <style> в конец <head> документа или шаблона shadow root:
+  // в каскаде они идут после своих листов. Один лист у Lit делят все экземпляры компонента — текст считаем раз
   let adopted = 0
-  const head = clone.querySelector('head')
-  for (const sheet of document.adoptedStyleSheets || []) {
-    const css = cssOf(sheet, false)
-    if (css === null || !head) continue
-    adopted += sheet.cssRules.length
-    const st = document.createElement('style')
-    st.setAttribute('data-mokt-css', 'adopted')
-    st.textContent = styleText(css)
-    head.appendChild(st)
+  const adoptedCss = new Map()
+  const adoptInto = (list, into) => {
+    if (!into) return
+    for (const sheet of list || []) {
+      if (!adoptedCss.has(sheet)) adoptedCss.set(sheet, cssOf(sheet, false))
+      const css = adoptedCss.get(sheet)
+      if (css === null) continue
+      adopted += sheet.cssRules.length
+      const st = document.createElement('style')
+      st.setAttribute('data-mokt-css', 'adopted')
+      st.textContent = styleText(css)
+      into.appendChild(st)
+    }
   }
+  adoptInto(document.adoptedStyleSheets, clone.querySelector('head'))
 
   const kill = []
   let shadows = 0, frames = 0, media = 0, canvases = 0, topLayer = 0, held = 0, scrolled = 0
-  for (let i = 0; i < src.length; i++) {
-    const o = src[i], c = dst[i]
-    if (drop.has(o)) { kill.push(c); continue }
-    if (replaced.has(o)) continue   // уже заменён на <style> со всеми правилами
-    if (o.shadowRoot) shadows++
+  const defined = new Set()
+  // Открытый shadow root → declarative shadow DOM: <template shadowrootmode="open"> первым ребёнком хоста.
+  // Браузер разворачивает его при разборе файла, без скриптов. cloneNode корни не копирует — клонируем
+  // содержимое сами и проходим его тем же кодом (листы, картинки, вложенные корни). Закрытый корень
+  // со страницы не прочитать (shadowRoot === null) — его ловит сверка потерь
+  const shadowInto = (sr, c) => {
+    const t = document.createElement('template')
+    t.setAttribute('shadowrootmode', 'open')
+    if (sr.delegatesFocus) t.setAttribute('shadowrootdelegatesfocus', '')
+    if (sr.clonable) t.setAttribute('shadowrootclonable', '')
+    for (const n of sr.childNodes) t.content.appendChild(n.cloneNode(true))
+    const s = [...sr.querySelectorAll('*')], d = [...t.content.querySelectorAll('*')]
+    for (let i = 0; i < s.length; i++) pair.set(s[i], d[i])
+    swapSheets(sr.styleSheets)
+    adoptInto(sr.adoptedStyleSheets, t.content)
+    for (let i = 0; i < s.length; i++) fix(s[i], d[i])
+    c.insertBefore(t, c.firstChild)
+    shadows++
+  }
+  const fix = (o, c) => {
+    if (drop.has(o)) { kill.push(c); return }
+    if (replaced.has(o)) return   // уже заменён на <style> со всеми правилами
+    if (o.shadowRoot) shadowInto(o.shadowRoot, c)
     const tag = o.localName
+    // свой элемент, определённый на странице: в файле скриптов нет, и правила вида x-card:not(:defined) { display: none }
+    // спрятали бы его — пустое определение вернёт скрипт в конце файла
+    if (tag.includes('-') && !o.getAttribute('is')) { try { if (o.matches(':defined')) defined.add(tag) } catch (_e) { /* не элемент HTML */ } }
     // скрипты и всё, что их грузит
-    if (tag === 'script' || tag === 'noscript' || tag === 'base') { kill.push(c); continue }
+    if (tag === 'script' || tag === 'noscript' || tag === 'base') { kill.push(c); return }
     if (tag === 'link') {
       const rel = (o.getAttribute('rel') || '').toLowerCase()
-      if (/\b(preload|modulepreload|prefetch|preconnect|dns-prefetch|prerender)\b/.test(rel) || /\bstylesheet\b/.test(rel)) { kill.push(c); continue }   // лист не прочитан (не загрузился, выключен)
+      if (/\b(preload|modulepreload|prefetch|preconnect|dns-prefetch|prerender)\b/.test(rel) || /\bstylesheet\b/.test(rel)) { kill.push(c); return }   // лист не прочитан (не загрузился, выключен)
       if (/\bicon\b/.test(rel) && o.href) c.setAttribute('href', toData(o.href))
       else if (o.getAttribute('href')) c.setAttribute('href', o.href)
       c.removeAttribute('integrity')
     }
     if (tag === 'meta') {
       const eq = (o.getAttribute('http-equiv') || '').toLowerCase()
-      if (eq === 'content-security-policy' || eq === 'refresh') { kill.push(c); continue }
+      if (eq === 'content-security-policy' || eq === 'refresh') { kill.push(c); return }
       if (/csrf|xsrf|token/i.test(o.getAttribute('name') || '')) c.setAttribute('content', '')
-      if ((o.getAttribute('charset') || '') && o.parentElement === document.head) { kill.push(c); continue }   // свой charset — первым
+      if ((o.getAttribute('charset') || '') && o.parentElement === document.head) { kill.push(c); return }   // свой charset — первым
     }
     // обработчики, javascript:-ссылки, наши метки
     for (const a of [...c.attributes]) {
@@ -162,7 +190,7 @@ async function moktPage(opts) {
       // не загрузилась бы — на сайте её подгружало движение. Файл локальный, грузим сразу
       if (c.getAttribute('loading') === 'lazy') c.removeAttribute('loading')
     }
-    if (tag === 'source' && o.parentElement && o.parentElement.localName === 'picture') { kill.push(c); continue }
+    if (tag === 'source' && o.parentElement && o.parentElement.localName === 'picture') { kill.push(c); return }
     if (tag === 'input') {
       const type = (o.type || '').toLowerCase()
       if (type === 'image' && o.src) c.setAttribute('src', toData(o.src))
@@ -239,16 +267,24 @@ async function moktPage(opts) {
       }
     }
   }
+  for (let i = 0; i < src.length; i++) fix(src[i], dst[i])
   if (topLayer) warnings.push('top layer (popover, modal <dialog>): ' + topLayer + ' — placed where they were on screen, without the dimming under them')
   if (held) warnings.push('frozen motion: ' + held + ' elements — the file has the on-screen values (a transition or animation paused)')
   for (const c of kill) c.remove()
   if (scrolled) {
     const sc = document.createElement('script')
-    sc.textContent = 'addEventListener("load",function(){document.querySelectorAll("[data-mokt-scroll]").forEach(function(e){var p=e.getAttribute("data-mokt-scroll").split(",");e.scrollLeft=+p[0];e.scrollTop=+p[1]})});'
+    // и внутри shadow root: querySelectorAll их не видит — обходим корни сами
+    sc.textContent = 'addEventListener("load",function(){(function f(r){r.querySelectorAll("[data-mokt-scroll]").forEach(function(e){var p=e.getAttribute("data-mokt-scroll").split(",");e.scrollLeft=+p[0];e.scrollTop=+p[1]});r.querySelectorAll("*").forEach(function(e){if(e.shadowRoot)f(e.shadowRoot)})})(document)});'
     ;(clone.querySelector('body') || clone).appendChild(sc)
   }
+  if (defined.size) {
+    // пустые определения своих элементов: :defined в файле совпадает, как на сайте. Корень из <template> не трогают
+    const sc = document.createElement('script')
+    sc.textContent = JSON.stringify([...defined].sort()) + '.forEach(function(n){try{customElements.get(n)||customElements.define(n,class extends HTMLElement{})}catch(e){}});'
+    const h = clone.querySelector('head') || clone
+    h.insertBefore(sc, h.firstChild)
+  }
 
-  if (shadows) warnings.push('shadow DOMs: ' + shadows + ' — their content is not in the file')
   if (frames) warnings.push('frames and embedded objects: ' + frames + ' — not embedded')
   if (media) warnings.push('video and audio: ' + media + ' — not embedded (only the video poster is)')
 
@@ -265,7 +301,7 @@ async function moktPage(opts) {
   return {
     doctype, html: clone.outerHTML, res, warnings,
     meta: { url: location.href, title: document.title, when, vw: innerWidth, vh: innerHeight, dpr: Math.round(devicePixelRatio * 100) / 100, blocked, build: await moktBuild() },
-    stats: { cssRules: ruleCount, sheets, foreignSheets: foreign, adoptedRules: adopted, canvases },
+    stats: { cssRules: ruleCount, sheets, foreignSheets: foreign, adoptedRules: adopted, canvases, shadowRoots: shadows, customElements: defined.size },
   }
 }
 

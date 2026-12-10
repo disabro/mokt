@@ -111,7 +111,7 @@ local server (not `file://`) and checks the same elements. The response has `los
   "file": ".../_src-bhop.losses.json", "examples": ["h3.title «Leaders»: font Inter loaded → not loaded", …] }
 ```
 
-Causes: the element did not make it into the stand (shadow DOM, iframe, canvas, inserted later by a script); an image
+Causes: the element did not make it into the stand (closed shadow DOM, iframe, canvas, inserted later by a script); an image
 or background file was not downloaded; a background image or gradient was lost; a different font family, or the font
 file did not load; different text styles; text or background color; border radius; opacity (an animation froze on a
 different frame); lost `::before` / `::after`; different size; the element is hidden in the stand (wrong state); empty
@@ -168,6 +168,11 @@ layers above the page:
 
 The DOM as it is on screen now, all CSS from the CSSOM, images and fonts embedded, scripts removed. It opens without
 the site and is the base of a stand.
+
+Web components carry over: an open shadow root goes into the file as declarative shadow DOM
+(`<template shadowrootmode="open">` inside the host), its `adoptedStyleSheets` as `<style>` inside the template, and
+custom elements are defined empty so `:not(:defined)` rules do not hide them. A closed shadow root cannot be read —
+the host is empty in the stand and the loss check reports it.
 
 ```json
 { "name": "bhop", "url": "https://example.com/leaderboard/bhop", "viewport": { "width": 1920, "height": 1080 },
