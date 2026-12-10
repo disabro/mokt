@@ -10,6 +10,7 @@
   "homepage": "https://github.com/disabro/mokt",
   "repository": "https://github.com/disabro/mokt",
   "license": "SEE LICENSE IN LICENSE",
+  "icon": ".claude-plugin/icon.png",
   "keywords": [
     "mokt",
     "figma",
