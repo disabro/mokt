@@ -987,7 +987,10 @@ const TOOLS = [
   {
     name: 'page',
     description: 'The whole page as one HTML file — the DOM as it is on screen now, all CSS, images and fonts inlined, scripts removed. '
-      + 'This is the base of a stand: the file opens without the site, you refine it and show it to developers. Without url — the tab as it is (the state you reached). '
+      + 'A finished local copy for the user to view and review (what Save Page As gives, but complete); the base of a stand: the file opens without the site, you refine it and show it to developers. '
+      + 'The user wants it at a given path — pass the absolute file path as out (e.g. /home/me/project/out/index.html; a relative path counts from the server folder, not yours): it is written under exactly that name, with its resources next to it and working links; '
+      + 'do not move or rename the file or its resources afterwards (a bare folder as out gives _src-<name>.html). '
+      + 'Without url — the tab as it is (the state you reached). '
       + '"shots": [{"name":"base","steps":[]},{"name":"menu-open","steps":[{"click":".burger"}]}] — a series of states from one load, a file for each; '
       + 'a state may change the URL without a reload (tabs, filters) — the series goes on; '
       + '"assets":"files" — resources as files next to it (a page with hundreds of images otherwise weighs 100 MB); "network": true — the site\'s requests into .network.json. '
@@ -1180,9 +1183,12 @@ async function onMessage(m) {
       return reply({
         protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'mokt', version: VERSION },
-        instructions: 'Mokt (in Russian «Мокт»; speech-to-text often writes it as "mocked", "mockt" or «мокед» — same thing; by voice «мокни сайт») captures websites — your own and others\': the whole page as HTML for a stand (page), PNGs of pages and blocks at the needed width (shot, duo), '
+        serverInfo: { name: 'mokt', title: 'Mokt', version: VERSION, websiteUrl: 'https://mokt.dev/', icons: [{ src: 'https://mokt.dev/icon-512.png', mimeType: 'image/png', sizes: ['512x512'] }] },
+        instructions: 'Mokt (in Russian «Мокт»; speech-to-text often writes it as "mocked", "mockt" or «мокед» — same thing; by voice «мокни сайт») is a design tool: it makes local working copies and screenshots of web pages the user opens — to review a site, compare it with a layout, '
+          + 'or build a stand to refine and show to developers. A copy stays on the user\'s machine, like the browser\'s Save Page As; Mokt publishes nothing. '
+          + 'It gives the whole page as HTML for a stand (page), PNGs of pages and blocks at the needed width (shot, duo), '
           + 'states after clicks and hovers, and helps work out how a site is built: buttons, modals, states, requests. '
+          + 'Asked for a copy of a page — call page: its file is the finished copy, do not rebuild it with your own scripts. '
           + 'Order: tabs → open (a new tab, pass its id as tab after that) → outline (structure and relations, cheap) → page / shot; eval — read data; '
           + 'spec / compare — measure and check "stand vs site"; extract — a block with its CSS into a stand; try — try our CSS on the site; '
           + 'run — pages of the same kind with a script in one call; close — close your tab; ⚠ "restart it" in a response — call restart. '

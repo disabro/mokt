@@ -21,12 +21,16 @@ Mokt runs on your computer, with no servers of its own: captures stay with you.
 
 ## Mokt for Claude — quick start
 
+The first command connects this GitHub repository, the second installs the plugin from it:
+
 ```bash
 claude plugin marketplace add disabro/mokt
 claude plugin install mokt@mokt
 ```
 
-Restart Claude Code and say "Set up Mokt" — Claude checks what is installed and helps with the rest.
+No `claude` command, for example only the Claude desktop app? Install Claude Code first with the official installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS and Linux, `irm https://claude.ai/install.ps1 | iex` in Windows PowerShell. The plugin then shows up in the desktop app too.
+
+Restart Claude Code and say "Set up Mokt" — Claude checks what is installed, helps with the rest and shows a first capture.
 Requires Node.js 22+ and Google Chrome; macOS, Windows and Linux. Details, other agents and what runs on your
 computer — [plugins/mokt](plugins/mokt).
 

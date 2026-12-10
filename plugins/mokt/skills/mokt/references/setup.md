@@ -42,9 +42,23 @@ sites they need **in that window** once — sign-ins are kept between runs. "Chr
 installed or is in an unusual place: ask the person to install Google Chrome or give its path in the `CHROME`
 environment variable of the MCP server.
 
-That is all for agent work. Stop here unless the person wants the bridge.
+## 4. Show what Mokt can do
 
-## 4. The bridge (optional): work in the person's own Chrome
+Setup ends with a first result, not a bare "done" — this is the person's first contact with Mokt. Once
+`tabs` works:
+
+1. Say in one line that Mokt is ready.
+2. Offer to try it right now on a site the person picks (https://mokt.dev if they have none in mind): `open`
+   it and show a `shot` of the first screen, so they see Mokt working.
+3. Suggest three things to ask next, in the person's language, with a site of theirs where you can, e.g.:
+   - "Copy the header of <site> into my project" — the block with its real styles and states;
+   - "Show me every menu, hover and hidden state on <site>";
+   - "Compare my page with <site> and list what differs in sizes, colours and fonts".
+4. One line, optional: Mokt can also work in their own Chrome, with their sign-ins (the bridge, below).
+
+Keep it short; do not explain every tool.
+
+## 5. The bridge (optional): work in the person's own Chrome
 
 Only when the person wants you to work in their everyday Chrome, with their sign-ins.
 
