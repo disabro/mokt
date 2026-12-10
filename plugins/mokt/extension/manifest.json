@@ -1,0 +1,59 @@
+{
+  "manifest_version": 3,
+  "name": "Mokt",
+  "version": "1.0.0",
+  "description": "Capture live sites: full-page HTML stands, PNGs of pages and blocks, frozen hover states. A bridge to AI agents via MCP.",
+  "action": {
+    "default_title": "Mokt (Alt+Shift+F)",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "debugger",
+    "alarms",
+    "storage"
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+F"
+      },
+      "description": "Open or close the Mokt panel"
+    },
+    "freeze": {
+      "suggested_key": {
+        "default": "Alt+Shift+Z",
+        "windows": "Alt+Z"
+      },
+      "description": "Freeze the page (popups and tooltips stay open)"
+    },
+    "shot": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Open the Mokt menu in Screenshot mode (PNG of an area)"
+    }
+  }
+}

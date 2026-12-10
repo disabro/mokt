@@ -1,0 +1,29 @@
+{
+  "name": "mokt",
+  "displayName": "Mokt",
+  "version": "1.0.0",
+  "description": "Capture live sites as HTML stands and PNGs, work out how they are built, and move layouts to and from Figma: the mokt MCP server and the mokt skill.",
+  "author": {
+    "name": "Denis Zhelonkin",
+    "url": "https://github.com/disabro"
+  },
+  "homepage": "https://github.com/disabro/mokt",
+  "repository": "https://github.com/disabro/mokt",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "mokt",
+    "figma",
+    "chrome",
+    "screenshots",
+    "html-snapshot",
+    "design"
+  ],
+  "mcpServers": {
+    "mokt": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/tools/mokt-mcp.js"
+      ]
+    }
+  }
+}

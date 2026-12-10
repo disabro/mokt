@@ -1,0 +1,31 @@
+Mokt License
+
+Copyright (c) 2026 Denis Zhelonkin (github.com/disabro). All rights reserved.
+
+In short: Mokt is free for you and your team to use. Building it into a product or service for
+others needs a commercial licence.
+
+You may, free of charge:
+- install and use Mokt (the Chrome extension, the Figma plugin, the Claude Code plugin, the MCP server
+  and the skill) for personal or commercial work, including inside a company for its own projects and
+  for client work done with it;
+- change your own copy for your own use, as long as you do not share the changed version;
+- use the files, images and code that Mokt produces for you (captures, stands, PNGs, dumps) in any way
+  you like — they are yours. You, the person using Mokt, and not the copyright holder, are
+  responsible for having the rights to the sites, designs and content you copy with it.
+
+You need a commercial licence from the copyright holder to:
+- build Mokt, or any part of its code, into a product, platform or service that you offer to others —
+  for example an AI agent, a developer or design tool, a SaaS, a plugin, a white-label or OEM bundle;
+- offer Mokt's functionality to others as a hosted or managed service;
+- redistribute, publish, sublicense or sell Mokt or any part of it, changed or not, except by linking to
+  the official repository or store pages.
+
+You may not remove or change this licence or the copyright notice.
+
+Commercial licensing and permissions: denism@kakao.com
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.

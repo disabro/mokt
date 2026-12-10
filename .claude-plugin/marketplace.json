@@ -1,0 +1,15 @@
+{
+  "name": "mokt",
+  "description": "Mokt: live sites into stands and PNGs, layouts between the web and Figma",
+  "owner": {
+    "name": "Denis Zhelonkin",
+    "url": "https://github.com/disabro"
+  },
+  "plugins": [
+    {
+      "name": "mokt",
+      "source": "./plugins/mokt",
+      "description": "The mokt MCP server and the mokt skill"
+    }
+  ]
+}
