@@ -71,5 +71,5 @@ changes size. So open and freeze **in one command**, as steps:
 
 ## To Figma
 
-A stand goes to Figma with the official Figma extension "Capture design" (a flat copy) or with the Mokt
-Figma plugin, **Build** tab (editable layers) — see [figma.md](figma.md) and recipe 8 in [recipes.md](recipes.md).
+A stand goes to Figma with the official Figma extension "Capture design" (a flat copy) or with the
+official Figma MCP (editable layers) — see [figma.md](figma.md) and recipe 8 in [recipes.md](recipes.md).

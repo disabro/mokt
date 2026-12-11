@@ -127,14 +127,14 @@ function pageProbeMark() {
   // так и осталась бы 0; без перехода состояние наведения применяется сразу
   if (!document.getElementById('mg-probe-css')) { const st = document.createElement('style'); st.id = 'mg-probe-css'; st.textContent = '*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important}'; document.documentElement.appendChild(st) }
   const vis = (e) => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.01 }
-  window.__mgProbe = new Set([...document.body.querySelectorAll('*')].filter((e) => vis(e) && e.id !== 'mg-probe-css'))
+  window.__mgProbe = new Set([...(document.body || document.documentElement).querySelectorAll('*')].filter((e) => vis(e) && e.id !== 'mg-probe-css'))
   window.__mgProbeUrl = location.href
   return window.__mgProbe.size
 }
 function pageProbeDiff() {
   const vis = (e) => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.01 }
   const before = window.__mgProbe || new Set()
-  const now = [...document.body.querySelectorAll('*')].filter(vis)
+  const now = [...(document.body || document.documentElement).querySelectorAll('*')].filter(vis)
   const fresh = now.filter((e) => !before.has(e))
   const top = fresh.filter((e) => !fresh.some((x) => x !== e && x.contains(e)))
   for (const x of document.querySelectorAll('[data-mg-appear]')) x.removeAttribute('data-mg-appear')

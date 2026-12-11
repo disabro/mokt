@@ -101,7 +101,7 @@ return await __ir('65400:65955', '')
 return await __ir('65400:65955', "<dump of the HTML reference as a JSON string>")
 ```
 
-The reference is built with the plugin's **Build** tab (**→ dump**) or its `htmlToDump`. The
+The reference is the dump of the HTML: "Copy code" in the Mokt extension menu on the picked element. The
 comparison runs inside Figma and only the difference comes out: "property: Figma →
 reference", plus the lists "only in Figma" and "only in the reference". Pairs are matched
 by meaning: texts by content, roots with each other, the rest by type and size. Noise is

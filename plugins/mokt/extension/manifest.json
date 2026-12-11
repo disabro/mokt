@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mokt",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Capture live sites: full-page HTML stands, PNGs of pages and blocks, frozen hover states. A bridge to AI agents via MCP.",
   "action": {
     "default_title": "Mokt (Alt+Shift+F)",

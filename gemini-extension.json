@@ -1,6 +1,6 @@
 {
   "name": "mokt",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lets your AI agent capture web pages with their styles, images and interactive states, and recreate them in your project. Runs locally: no server, no accounts, no telemetry.",
   "mcpServers": {
     "mokt": {

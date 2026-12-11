@@ -233,22 +233,54 @@ async function settle(cdp) {
   await sleep(350)   // анимации появления
 }
 const q = (sel) => JSON.stringify(sel)
+// первое видимое совпадение селектора (как в расширении): первым часто стоит скрытый двойник
+const FIRST_VISIBLE = (sel) => '[...document.querySelectorAll(' + q(sel) + ')].find((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 })'
 async function waitFor(cdp, sel, ms = 8000) {
   for (let t = 0; t < ms; t += 100) {
-    if (await evaluate(cdp, '(() => { const e = document.querySelector(' + q(sel) + '); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 })()')) return
+    if (await evaluate(cdp, '(() => !!' + FIRST_VISIBLE(sel) + ')()')) return
     await sleep(100)
   }
   throw new Error('timed out waiting for "' + sel + '"')
 }
 async function center(cdp, sel) {
   await waitFor(cdp, sel)
-  return evaluate(cdp, '(() => { const e = document.querySelector(' + q(sel) + '); e.scrollIntoView({ block: "center", inline: "center" }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()')
+  return evaluate(cdp, '(() => { const e = ' + FIRST_VISIBLE(sel) + '; e.scrollIntoView({ block: "center", inline: "center" }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()')
 }
 async function mouse(cdp, type, p) { await cdp.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }) }
 // элемент по тексту или селектору с ожиданием (extension/src/page.js, moktCenter)
 // код page.js — внутри функции: на верхнем уровне второй вызов споткнулся бы о повторный const
 const pageCall = (cdp, expr) => evaluate(cdp, '(() => {\n' + PAGE_JS + '\nreturn ' + expr + '\n})()')
 const centerBy = (cdp, spec, ms) => pageCall(cdp, 'moktCenter(' + JSON.stringify(spec) + ', ' + (+ms || 0) + ')')
+// клавиша для Input.dispatchKeyEvent: "Enter", "a", "Control+a", "Shift+Tab" (как keyEvents в background.js)
+function keyEvents(spec) {
+  const parts = String(spec).split('+'); let key = parts.pop() || '+'
+  const MOD = { Alt: 1, Option: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Command: 4, Shift: 8 }
+  let modifiers = 0; for (const m of parts) modifiers |= MOD[m] || 0
+  const NAMED = { Enter: [13, 'Enter', '\r'], Tab: [9, 'Tab'], Escape: [27, 'Escape'], Backspace: [8, 'Backspace'], Delete: [46, 'Delete'],
+    ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'],
+    Home: [36, 'Home'], End: [35, 'End'], PageUp: [33, 'PageUp'], PageDown: [34, 'PageDown'], Space: [32, 'Space', ' '], ' ': [32, 'Space', ' '] }
+  let code = key, kc = 0, text
+  if (NAMED[key]) { [kc, code, text] = NAMED[key]; if (key === 'Space') key = ' ' }
+  else if (key.length === 1) { const u = key.toUpperCase(); kc = u.charCodeAt(0); code = /[A-Z]/.test(u) ? 'Key' + u : /\d/.test(key) ? 'Digit' + key : ''; text = key }
+  if (modifiers & 7) text = undefined
+  const base = { key, code, windowsVirtualKeyCode: kc, nativeVirtualKeyCode: kc, modifiers }
+  return [Object.assign({ type: text ? 'keyDown' : 'rawKeyDown' }, base, text ? { text, unmodifiedText: text } : {}), Object.assign({ type: 'keyUp' }, base)]
+}
+// куда вводить (как typeTarget в extension/src/agent.js): { x, y, kind: field | editor } или { error }
+const TYPE_TARGET_JS = (sel) => `(() => { const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 }
+  const NOT = /^(checkbox|radio|button|submit|reset|file|image|range|color|hidden)$/
+  const isField = (x) => x instanceof HTMLTextAreaElement || (x instanceof HTMLInputElement && !NOT.test(x.type))
+  let e = [...document.querySelectorAll(${JSON.stringify(sel)})].find(vis)
+  if (e && !isField(e) && !e.isContentEditable) e = [...e.querySelectorAll('input,textarea,[contenteditable]:not([contenteditable=false]),[role=textbox]')].find((x) => vis(x) && (isField(x) || x.isContentEditable || x.getAttribute('role') === 'textbox'))
+  if (!e) return { error: 'type: ' + ${JSON.stringify(JSON.stringify(sel))} + ' is not a text field and has none inside (input, textarea or contenteditable)' }
+  e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect()
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2, kind: isField(e) ? 'field' : 'editor' } })()`
+// принял ли сайт текст (как TYPED_JS в background.js)
+const TYPED_JS = (text) => `(() => { const t = ${JSON.stringify(text)}; if (!t) return ''
+  let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement
+  if (!e || e === document.body) return 'type: no field has focus after typing — the text may have gone nowhere'
+  const v = typeof e.value === 'string' ? e.value : e.isContentEditable ? e.innerText : ''
+  return v.includes(t) ? '' : 'type: the field does not contain the typed text afterwards — the site may have ignored the input' })()`
 async function step(cdp, s) {
   if (s.click) {
     const p = typeof s.click === 'string' && !s.timeout ? await center(cdp, s.click) : await centerBy(cdp, s.click, s.click.timeout || s.timeout || 10000)
@@ -257,8 +289,18 @@ async function step(cdp, s) {
   else if (s.expect) { await centerBy(cdp, s.expect, s.expect.timeout || s.timeout || 5000).catch((e) => { throw /timed out waiting/.test(e.message) ? new Error('expect: not found ' + JSON.stringify(s.expect)) : e }) }
   else if (s.wait !== undefined && typeof s.wait === 'object') { await centerBy(cdp, s.wait, s.wait.timeout || 10000) }
   else if (s.hover) { await mouse(cdp, 'mouseMoved', await center(cdp, s.hover)) }
-  else if (s.type) { const p = await center(cdp, s.type); await mouse(cdp, 'mousePressed', p); await mouse(cdp, 'mouseReleased', p); await cdp.send('Input.insertText', { text: s.text || '' }) }
-  else if (s.key) { for (const t of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type: t, key: s.key, code: s.key, windowsVirtualKeyCode: { Escape: 27, Enter: 13, Tab: 9 }[s.key] || 0 }) }
+  else if (s.type) {
+    // поле: сам элемент или поле внутри (селектор часто попадает в обёртку редактора); обычное поле — текст заменяется
+    await waitFor(cdp, s.type)
+    const p = await evaluate(cdp, TYPE_TARGET_JS(s.type))
+    if (p.error) throw new Error(p.error)
+    await mouse(cdp, 'mousePressed', p); await mouse(cdp, 'mouseReleased', p)
+    if (p.kind === 'field') await evaluate(cdp, 'document.activeElement && document.activeElement.select && document.activeElement.select()')
+    await cdp.send('Input.insertText', { text: s.text || '' })
+    const w = await evaluate(cdp, TYPED_JS(s.text || '')).catch(() => '')
+    if (w) (cdp.warnings = cdp.warnings || []).push(w + ' (' + s.type + ')')
+  }
+  else if (s.key) { for (const e of keyEvents(s.key)) await cdp.send('Input.dispatchKeyEvent', e) }
   else if (s.reveal) { await pageCall(cdp, 'moktReveal(' + (+s.timeout || 0) + ')') }
   else if (s.scroll === 'end') { await pageCall(cdp, 'moktScrollEnd(' + q(s.in || null) + ', ' + (+s.timeout || 0) + ')') }
   else if (s.scroll) { await center(cdp, s.scroll) }
@@ -657,7 +699,7 @@ async function serve() {
         const trace = []
         for (const s of body.steps || []) { const t0 = Date.now(); await step(cdp, s); trace.push(Date.now() - t0) }
         if (body.settle !== false) await settle(cdp)   // act ждёт эффект сам — шрифты и 350 мс ему не нужны
-        return { url: await evaluate(cdp, 'location.href'), title: await evaluate(cdp, 'document.title'), evals: cdp.evals, trace }
+        return { url: await evaluate(cdp, 'location.href'), title: await evaluate(cdp, 'document.title'), evals: cdp.evals, trace, warnings: cdp.warnings }
       }
       // «до» и «после» нашего CSS одной командой с одного кадра (см. /try в background.js): анимации на паузе,
       // пара кадров переснимается, если между ними DOM менялся

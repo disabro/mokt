@@ -1,8 +1,8 @@
 # Mokt for Figma: dumps, Figma → web, web → Figma
 
-The Mokt plugin in Figma turns a selected layer into a text dump that an agent can read and lay out
-from, and builds text or HTML back into Figma layers. The dump has no legend inside it: the format is
-described in `dump-format.md`. Read it before you work with your first dump.
+The Mokt plugin in Figma turns selected layers into a text dump that an agent can read and lay out
+from. The plugin works one way, Figma → text; moving a page into Figma is mode D.
+The dump has no legend inside it: the format is described in `dump-format.md`. Read it before you work with your first dump.
 
 How to combine the plugin with the official Figma MCP server (which tool reads what, how to upload
 assets, what CSS has no Figma equivalent) is in `figma-mcp.md`. Capturing live websites (page
@@ -16,28 +16,25 @@ snapshots, PNG, states, freezing menus) is a different job: `sites.md`.
 | `=== MOKT TEXT · "layer name" ===` | Text only: container names and text layers. For reviewing copy. |
 
 A tree pasted without a header (lines like `FRAME "Card" [#1] 320×100` with properties under them)
-is a free-form dump. The plugin normalises it before building; treat it as v4.
+is a free-form dump; read it as v4.
 
 ## Plugin UI
 
-The main tab is **Dump**: select one layer or several, press **Dump** (or keep **auto** on), then
-**Copy** and hand the text to the agent. **Text only** gives the `MOKT TEXT` format. **Include**
-toggles: hidden layers, positions, effects, all icon variants. **Assets** downloads a zip with the
-icons, images and shapes of the last dump. The plugin never touches the clipboard on its own.
+One window, no buttons to start a dump: select one layer or several and the dump appears by itself;
+press **Copy** (top right of the dump field) and hand the text to the agent. Above the field: the
+format switch **Full | Text only** (`MOKT TEXT`), then checkboxes **hidden layers**, **positions**,
+**effects**, **all icon variants**; switching any of them re-dumps. **Assets** downloads a zip with the icons, images and shapes of the last dump. The plugin never touches the clipboard on its own.
 
 Several selected layers make one dump: their roots follow each other at column 0 of the tree and
 share `COMPONENTS` and `IDS`, so a component used in two of them is described once.
-
-The second tab is **Build**: layers from HTML or a dump (**→ dump** turns HTML into a dump,
-**Build** builds it; **From a project link** / **Build from link** takes the page from a URL).
 
 ## Modes
 
 Decide which one the request is before doing anything.
 
 **A. Explain how to get a dump.** The user asks what to export or how to give you the structure.
-→ Mokt plugin in Figma, **Dump** tab: select one layer or several, press **Dump**, then **Copy**.
-With the **auto** toggle on, the dump is taken on every selection. If icons or images matter, also press
+→ Mokt plugin in Figma: select one layer or several — the dump appears by itself — then **Copy**.
+If icons or images matter, also press
 **Assets** and unzip the archive. If the plugin is missing: Plugins → Development → Import plugin
 from manifest… → `manifest.json` of the Mokt plugin.
 
@@ -62,62 +59,21 @@ section "Translation to CSS", and lay out from it. Rules you must not break:
 A dump pasted with no request is also mode C. → Algorithm below.
 
 **D. Web → Figma.** The user asks to "put this back into Figma", "build it in the file", "move this
-HTML to Figma". Two ways:
+HTML to Figma". The Mokt plugin does not build layers. Two ways:
 
-- *Figma MCP.* You build or update the file yourself with the official Figma MCP, from the dump and
-  the page (`figma-mcp.md`). Best when the file already has components and the change is targeted.
-- *Build tab.* You write a v4 dump, or give HTML; the plugin builds layers itself. **Build** tab,
-  source **dump** or **HTML**, **Build**. Rules below and in `dump-format.md`, "How to write a dump
-  for building".
+- *A picture-accurate copy* — open the page or stand in Chrome and capture it with Figma's own
+  extension, "Capture design". Fast, but the layers are flat, not components.
+- *Editable layers* — the official Figma MCP: you build or update the file yourself from the page and
+  its dump (`figma-mcp.md`). Best when the file already has components and the change is targeted.
 
-Build tab in short:
+What goes into Figma, either way:
 
-- Same format the plugin prints: header, tree indented by 2 spaces, `[#n]` on every node, `IDS`.
-- What already exists in the file goes in as a reference, not a copy: `⟡ INSTANCE "name" [#n]` with
-  `component: name [#n]`, and in `IDS` the real Figma id of the master or its instance
-  (`#n 65374:22722`). In HTML that is `data-figma-node="65374:22722"` on the element.
-- Token colours as `→ variable/name`; without a token, `←raw` — the plugin binds it to a file
-  variable if the value matches.
-- Images and vectors as files in a `figma-assets/` folder next to the HTML; file name = asset name
-  in the line (`asset img-1` → `img-1.png`, `shape: … · logo.svg` → `logo.svg`). The user drops the
-  folder or a zip into the plugin window, or files and a zip onto the canvas while the plugin window
-  is open in this mode (the plugin intercepts the drop). A folder dropped on the canvas does not
-  work: Figma does not show its contents to plugins. WebP/AVIF and images over 4096 px are converted
-  to PNG; `<use>`, classes and `currentColor` in SVG are expanded. A second build in the same file
-  reuses the files of the first. What is missing becomes a placeholder and a report line.
-- **From a project link**: the user uploads the prepared page to their server and pastes the URL into
-  **From a project link**, then **Build from link**. If the server sends HTML without CORS, the plugin says the server did not
-  return the page: keep the link and drop the `figma.html` file into the window — images are still
-  fetched by URL.
-
-Markup attributes (HTML source):
-
-| Attribute | Meaning |
-|---|---|
-| `data-figma-root="Name"` | A block to transfer. The name is the block's key: a new upload updates the same frame, so do not rename without need. Several states — several blocks. |
-| `data-figma-skip` | Service UI that is not transferred (state switches, debug panels). |
-| `data-figma-image="path.png"` | Transfer this element as a picture (baked strokes, complex backgrounds). |
-| `data-figma-name="name"` | Layer name. |
-| `data-figma-node="id"` | Existing Figma node: becomes an instance of its master. |
-| `data-figma-key="key"` | Library component by key (get the key with `search_design_system` of the official Figma MCP). Never make your own copy of a library component. |
-| `data-figma-set="path"` / `data-figma-component="Prop=Value"` | A component set and its variants. |
-| `data-figma-instance-of="path"` + `data-figma-variant="Prop=Value"` | An instance of a set's variant. |
-
-What goes into Figma:
-
-- Page scripts do not run during the build: the state you transfer must be in the markup, not
-  switched on by JS. Fonts must be in Figma's catalogue (Google Fonts usually are); the plugin
-  matches the style name itself ("SemiBold" also finds "Semi Bold").
 - Transfer product scenarios a user can actually see, not the capabilities of a demo page: "everything
   on" demo frames and "for comparison" variants do not belong in product blocks. Name blocks by
   their properties (`path/Prop=value, …`, same properties on every block, yes/no as `true`/`false`);
   components by full path; inner layers short.
 - An element state (hover, pressed) is a variant in a set (`State=Default / Hover`), not a separate
-  card; cards contain instances of the variant. The plugin adds the "while hovering" prototype
-  reaction itself.
-- The asset archive is matched to cards by SVG drawing (`svgKey` together with `viewBox`): the copy
-  in the archive must match what the card draws, up to the root `<svg>`. Two identical files under
-  different names — the icon binds to either; fix the page.
+  card; cards contain instances of the variant.
 - Do not rebuild what the user already has in front of them: this mode is for blocks born or changed
   in code that must return to the design file.
 

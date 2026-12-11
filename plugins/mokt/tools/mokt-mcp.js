@@ -142,6 +142,8 @@ async function staleNotes(C) {
     if (!i && C.child === null) notes.push('ir-capture on port ' + C.port + ' is outdated (no /info) — restart it: the restart tool')
     if (i && i.version && !i.version.includes('v' + now)) notes.push('ir-capture on port ' + C.port + ' runs version ' + (/v[\d.]+/.exec(i.version) || [i.version])[0] + ', disk has v' + now + ' — restart it: the restart tool')
     if (i && i.mode === 'bridge' && typeof i.extension === 'string' && /^\d/.test(i.extension) && i.extension !== now) notes.push('the extension in Chrome is ' + i.extension + ', disk has ' + now + ': the restart tool (or chrome://extensions → Mokt → reload)')
+    // мост настроен (есть ключ), а отвечает свой Chrome — агент иначе не замечал, что входов человека тут нет
+    if (i && i.mode === 'serve' && C.port === PORT && C.mode !== 'serve' && fs.existsSync(path.join(os.homedir(), '.mokt', 'bridge-key'))) notes.push('Mokt is running its own Chrome (serve): the person\'s sign-ins and tabs are not here. To use their Chrome: restart {"mode":"bridge"}')
     if (i && i.mode === 'bridge' && i.extension === null) notes.push('the bridge is running, but the Mokt extension is not connected: ask the person to open Chrome with the Mokt extension (the bridge key goes into its Options); the bridge waits while Chrome is closed')
   } catch (_e) { /* ir-capture не поднялся — ошибка придёт из самого вызова */ }
   const fresh = notes.filter((n) => !told.has(n)); fresh.forEach((n) => told.add(n))
@@ -166,7 +168,7 @@ const ACT_STATE_JS = `(() => { let n = 0; for (const x of document.querySelector
 // бесконечной анимации заставляла сайт переключать класс у двух кнопок 30 раз в секунду: act принимал это за эффект и
 // всегда ждал до потолка 1,5 с. Переход у появившегося не мешает: видимым считается уже с opacity > 0,01
 const ACT_MARK_JS = `(() => { const vis = (e) => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.01 }
-  window.__mgProbe = new Set([...document.body.querySelectorAll('*')].filter(vis)); window.__mgProbeUrl = location.href; return window.__mgProbe.size })()`
+  window.__mgProbe = new Set([...(document.body || document.documentElement).querySelectorAll('*')].filter(vis)); window.__mgProbeUrl = location.href; return window.__mgProbe.size })()`
 // act: ждём эффект, а не фиксированное время. Перед вводом агента — наблюдатель за DOM (свои data-mg* не в счёт).
 // После ввода: первое изменение или 500 мс (подсказка с задержкой), затем тишина 2 кадра + 80 мс, всего не дольше 1,5 с.
 // После клика, клавиши и текста — не меньше 350 мс: закрылась подсказка (первое изменение сразу), а панель
@@ -187,6 +189,16 @@ const ACT_WAIT_JS = (min) => `(async (min) => { const w = window.__mgMut; if (!w
   while (!w.first && performance.now() - t0 < 500) await tick()
   if (w.first) for (let quiet = 0; (quiet < 2 || performance.now() - t0 < min) && performance.now() - t0 < 1500;) { const l = w.last; await tick(); quiet = w.last === l && performance.now() - w.last > 80 ? quiet + 1 : 0 }
   w.obs.disconnect(); return Math.round(performance.now() - w.t0) })(${min})`
+// act: страница ещё грузится (после перехода или перезагрузки) — ждём body и конец разбора, ≤10 с.
+// Иначе служебный код падал на document.body = null с непонятной для агента ошибкой
+const ACT_READY_JS = `(async () => { const st = (window.__irMove && window.__irMove.native && window.__irMove.native.st) || setTimeout
+  for (let i = 0; i < 100 && !(document.body && document.readyState !== 'loading'); i++) await new Promise((r) => st.call(window, r, 100))
+  return !!document.body })()`
+// act: сколько элементов находит каждый селектор шагов — больше одного: в ответ подсказка, какой взят
+const ACT_COUNT_JS = (sels) => `(() => { const o = {}; for (const s of ${JSON.stringify(sels)}) { try { const all = [...document.querySelectorAll(s)]
+  o[s] = [all.length, all.filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 }).length] } catch (_e) { o[s] = [0, 0] } } return o })()`
+// служебные сбои во время перехода — понятным текстом: это не ошибка страницы
+const PAGE_CHANGING = /Illegal invocation|Cannot read properties of null|Execution context was destroyed|Inspected target navigated|Cannot find context|frame was detached|No frame with/i
 // act: появившееся — конспектом outline (до трёх кусков, с @N), чтобы следующий клик шёл по метке
 const ACT_MAP_JS = '(() => { ' + OUTLINE_JS + `
   const els = [...document.querySelectorAll('[data-mg-appear]')].slice(0, 3)
@@ -597,6 +609,7 @@ async function doDuo(C, a) {
   }
   return many ? { results } : results[0]
 }
+const EVAL_INLINE = 60000
 async function doEval(C, a) { return C.call('/eval', { js: a.js, tab: a.tab }) }
 
 // значение со страницы при нужном размере окна. Размер держится только внутри одной команды, поэтому
@@ -918,9 +931,9 @@ async function doRun(a) {
 const STEPS_FULL = {
   type: 'array',
   description: 'Actions in order, one per object: {"click":".sel" | "@12" | {"text":"Analytics","within":"main","role":"tab"}} ("input":"cdp" — real mouse; '
-    + 'a text tie is an error listing candidates), {"hover":".sel"}, {"type":".sel","text":"…"}, {"key":"Escape"}, {"wait":".sel" | 500}, {"scroll":".sel" | "end"}, '
+    + 'a text tie is an error listing candidates), {"hover":".sel"}, {"type":".sel","text":"…"} (real typing; a field replaces its text, an editor gets it at the caret; a warning if the field did not take it), {"key":"Enter" | "Control+a"} (real key), {"wait":".sel" | 500}, {"scroll":".sel" | "end"}, '
     + '{"expect":{"selector":"…","text":"…"}} (wrong state → error), {"idle":500} (network quiet), {"eval":"js"}, {"hide":".sel"}, '
-    + '{"freeze":true} (bridge: freeze right after a hover or click). @N — from outline, valid until the page reloads.',
+    + '{"freeze":true} (bridge: freeze right after a hover or click). @N — from outline, valid until the page reloads. A selector matching several elements takes the first visible one (the answer says so).',
   items: { type: 'object' },
 }
 // полный формат шагов — у act (его грузят почти всегда); остальным — пример и ссылка
@@ -933,6 +946,50 @@ const VIEWPORT = {
   description: '{"width":1100,"height":900,"dpr":2} or widths [1000, 1280]; kept for the tab. Emulated: the person\'s window is untouched',
   anyOf: [{ type: 'object', properties: { width: { type: 'number' }, height: { type: 'number' }, dpr: { type: 'number' } } }, { type: 'array', items: {} }, { type: 'number' }],
 }
+async function actRun(C, a, viaBridge, size) {
+  // всё одной командой /steps: между командами свой Chrome возвращает окно 1440 — снимок «до» и «после» при разной ширине дал бы шум
+  const tag = (k, js) => ({ eval: '(async () => ({ __act: ' + JSON.stringify(k) + ', v: await ' + js + ' }))()' })
+  // ввод агента — без постоянной паузы 250 мс: вместо неё ждём сам эффект (ACT_WAIT_JS)
+  const mine = prepSteps(a.steps).map((x) => (x.eval || x.pause !== undefined ? x : Object.assign({}, x, { pause: 0 })))
+  const waitJs = ACT_WAIT_JS(mine.some((x) => x.click || x.key || x.type) ? 350 : 0)
+  const notes = []
+  // страница могла ещё грузиться после прошлого перехода — сначала дождаться body
+  await C.call('/eval', { tab: a.tab, js: ACT_READY_JS }).catch(() => {})
+  // селекторы шагов, которые находят больше одного элемента: берётся первый видимый — скажем об этом
+  const sels = [...new Set(mine.flatMap((x) => ['click', 'hover', 'type', 'scroll'].map((k) => x[k])).filter((v) => typeof v === 'string' && v !== 'end' && !/^\[data-mg(-pick)?(="\d+")?\]$/.test(v)))]
+  if (sels.length) {
+    const cnt = await C.call('/eval', { tab: a.tab, js: ACT_COUNT_JS(sels) }).catch(() => ({}))
+    for (const [s, [all, vis]] of Object.entries(cnt || {})) if (all > 1) notes.push('selector "' + s + '" matched ' + all + ' elements (' + vis + ' visible) — the first visible one was used; narrow the selector or use @N from outline')
+  }
+  let got
+  if (viaBridge) {
+    // мост: /steps не отдаёт значения шагов eval — служебное отдельными /eval (они быстрые, окно человека не меняется)
+    const ev = (js) => C.call('/eval', { tab: a.tab, js })
+    await ev(ACT_MARK_JS); const st0 = await ev(ACT_STATE_JS); await ev(ACT_WATCH_JS)
+    try { const r = await C.call('/steps', { tab: a.tab, steps: mine }); notes.push(...((r && r.warnings) || [])); await ev(waitJs)
+      got = { st0, diff: await ev(onPage(pageProbeDiff)), st1: await ev(ACT_STATE_JS), map: await ev(ACT_MAP_JS) } } finally { await ev(onPage(pageProbeDone)).catch(() => {}) }
+  } else {
+    const r = await C.call('/steps', Object.assign({ tab: a.tab, settle: false, steps: [tag('mark', ACT_MARK_JS), tag('st0', ACT_STATE_JS), { eval: ACT_WATCH_JS }]
+      .concat(mine, [tag('wait', waitJs), tag('diff', onPage(pageProbeDiff)), tag('st1', ACT_STATE_JS), tag('map', ACT_MAP_JS), tag('done', onPage(pageProbeDone))]) }, size))
+    got = Object.fromEntries((r.evals || []).filter((x) => x && x.__act).map((x) => [x.__act, x.v]))
+    notes.push(...(r.warnings || []))
+    if (r.trace) log('act, ms per step (mark st0 watch ' + mine.map(() => 'input').join(' ') + ' wait diff st1 map done):', r.trace.join(' '))
+  }
+  const d = got.diff || {}, s0 = got.st0 || {}, s1 = got.st1 || {}, out = []
+  if (a.opened) out.push('tab ' + a.opened)
+  if (d.urlChanged) out.push('address: ' + d.urlChanged)
+  const changed = Object.keys(s1).filter((k) => k in s0 && s0[k] !== s1[k]).map((k) => '  ' + s0[k] + '  →  ' + s1[k])
+  if (changed.length) out.push('changed (' + changed.length + '):', ...changed.slice(0, 15), ...(changed.length > 15 ? ['  … ' + (changed.length - 15) + ' more'] : []))
+  if (d.appeared && d.appeared.length) out.push('appeared (' + (d.appeared.length + (d.more || 0)) + '):', got.map || d.appeared.map((x) => '  ' + x.el + ' ' + x.size + ' «' + x.text + '»').join('\n'))
+  if (d.gone) out.push('elements gone: ' + d.gone)
+  if (out.length <= (a.opened ? 1 : 0)) out.push('no visible changes (what was under the cursor may have closed without hover)')
+  if (notes.length) out.push(...[...new Set(notes)].map((n) => '⚠ ' + n))
+  const res = { text: out.join('\n') }
+  // look: картинка для глаз агента, а не для вёрстки — в CSS-пикселях (scale 1): на экране Retina было вдвое больше и дороже
+  if (a.look) { const sh = await doShot(C, { tab: a.tab, name: 'act', viewport: a.viewport, scale: a.scale || 1 }); res.images = [{ type: 'image', data: fs.readFileSync(sh.path).toString('base64'), mimeType: 'image/png' }] }
+  return res
+}
+
 const TOOLS = [
   {
     name: 'tabs',
@@ -940,7 +997,10 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { guest: GUEST } },
     run: async (a) => {
       const C = cap(a), tabs = await C.call('/tabs'), i = await C.info()
-      return { text: compact({ port: C.port, mode: (i && i.mode) || (C.child ? C.mode : '?'), started: C.child ? 'MCP' : 'already on the port', ircapture: i && i.version, extension: i && i.extension, mcp: VERSION, out: OUT, tabs }) }
+      const mode = (i && i.mode) || (C.child ? C.mode : '?')
+      const note = mode === 'serve' ? 'own Chrome: Mokt\'s separate browser without the person\'s sign-ins and tabs. To work in the person\'s Chrome (their accounts, open tabs) — restart {"mode":"bridge"}'
+        : mode === 'bridge' ? 'the person\'s Chrome through the extension: their sign-ins, their tabs' : undefined
+      return { text: compact({ port: C.port, mode, note, started: C.child ? 'MCP' : 'already on the port', ircapture: i && i.version, extension: i && i.extension, mcp: VERSION, out: OUT, tabs }) }
     },
   },
   {
@@ -1032,9 +1092,20 @@ const TOOLS = [
   },
   {
     name: 'eval',
-    description: 'Run JavaScript on the page and return the value (a promise is awaited). For reading texts, states, data; do not change the page unless asked.',
+    description: 'Run JavaScript on the page and return the value (a promise is awaited). For reading texts, states, data; do not change the page unless asked. '
+      + 'Runs in the page itself, like the DevTools console: window, document, fetch, localStorage and sessionStorage of that tab. undefined comes back as null. '
+      + 'In own-Chrome mode (serve) the tab has none of the person\'s sign-ins or saved data — see tabs. A result over 60,000 characters is saved to a file as is (the path comes back).',
     inputSchema: { type: 'object', properties: { js: { type: 'string' }, tab: TAB, guest: GUEST }, required: ['js'] },
-    run: async (a) => { const v = await doEval(cap(a), a); return { text: typeof v === 'string' ? v : JSON.stringify(v) } },
+    run: async (a) => {
+      const v = await doEval(cap(a), a), text = typeof v === 'string' ? v : JSON.stringify(v)
+      if (text === undefined || text.length <= EVAL_INLINE) return { text: text === undefined ? 'null' : text }
+      // большой ответ — файлом, без второй упаковки: клиент MCP сохранял его строкой внутри JSON, и агент распаковывал руками
+      let json = typeof v !== 'string'; if (!json) try { JSON.parse(v); json = true } catch (_e) { /* текст */ }
+      const file = path.join(OUT, 'eval-' + new Date().toISOString().replace(/[:.]/g, '-') + (json ? '.json' : '.txt'))
+      fs.mkdirSync(OUT, { recursive: true })
+      fs.writeFileSync(file, typeof v === 'string' ? v : JSON.stringify(v, null, 1))
+      return { text: 'result: ' + text.length.toLocaleString('en') + ' characters, saved as is to ' + file + (json ? ' (JSON — read it with JSON.parse once)' : '') + '\nstart: ' + text.slice(0, 1500) }
+    },
   },
   {
     name: 'duo',
@@ -1062,35 +1133,10 @@ const TOOLS = [
       const C = cap(a), viaBridge = await C.isBridge(), v = viewports(a, viaBridge)[0]
       const size = viaBridge || !v ? {} : { width: v.width, height: v.height }
       a = await aim(C, a)
-      // всё одной командой /steps: между командами свой Chrome возвращает окно 1440 — снимок «до» и «после» при разной ширине дал бы шум
-      const tag = (k, js) => ({ eval: '(async () => ({ __act: ' + JSON.stringify(k) + ', v: await ' + js + ' }))()' })
-      // ввод агента — без постоянной паузы 250 мс: вместо неё ждём сам эффект (ACT_WAIT_JS)
-      const mine = prepSteps(a.steps).map((x) => (x.eval || x.pause !== undefined ? x : Object.assign({}, x, { pause: 0 })))
-      const waitJs = ACT_WAIT_JS(mine.some((x) => x.click || x.key || x.type) ? 350 : 0)
-      let got
-      if (viaBridge) {
-        // мост: /steps не отдаёт значения шагов eval — служебное отдельными /eval (они быстрые, окно человека не меняется)
-        const ev = (js) => C.call('/eval', { tab: a.tab, js })
-        await ev(ACT_MARK_JS); const st0 = await ev(ACT_STATE_JS); await ev(ACT_WATCH_JS)
-        try { await C.call('/steps', { tab: a.tab, steps: mine }); await ev(waitJs)
-          got = { st0, diff: await ev(onPage(pageProbeDiff)), st1: await ev(ACT_STATE_JS), map: await ev(ACT_MAP_JS) } } finally { await ev(onPage(pageProbeDone)).catch(() => {}) }
-      } else {
-        const r = await C.call('/steps', Object.assign({ tab: a.tab, settle: false, steps: [tag('mark', ACT_MARK_JS), tag('st0', ACT_STATE_JS), { eval: ACT_WATCH_JS }]
-          .concat(mine, [tag('wait', waitJs), tag('diff', onPage(pageProbeDiff)), tag('st1', ACT_STATE_JS), tag('map', ACT_MAP_JS), tag('done', onPage(pageProbeDone))]) }, size))
-        got = Object.fromEntries((r.evals || []).filter((x) => x && x.__act).map((x) => [x.__act, x.v]))
-        if (r.trace) log('act, ms per step (mark st0 watch ' + mine.map(() => 'input').join(' ') + ' wait diff st1 map done):', r.trace.join(' '))
+      try { return await actRun(C, a, viaBridge, size) } catch (e) {
+        if (PAGE_CHANGING.test(e.message)) throw new Error('the page was loading or changing while act ran (' + e.message.slice(0, 120) + '). This is not a page error: call act again; to wait for the page, start with {"idle":true}')
+        throw e
       }
-      const d = got.diff || {}, s0 = got.st0 || {}, s1 = got.st1 || {}, out = []
-      if (a.opened) out.push('tab ' + a.opened)
-      if (d.urlChanged) out.push('address: ' + d.urlChanged)
-      const changed = Object.keys(s1).filter((k) => k in s0 && s0[k] !== s1[k]).map((k) => '  ' + s0[k] + '  →  ' + s1[k])
-      if (changed.length) out.push('changed (' + changed.length + '):', ...changed.slice(0, 15), ...(changed.length > 15 ? ['  … ' + (changed.length - 15) + ' more'] : []))
-      if (d.appeared && d.appeared.length) out.push('appeared (' + (d.appeared.length + (d.more || 0)) + '):', got.map || d.appeared.map((x) => '  ' + x.el + ' ' + x.size + ' «' + x.text + '»').join('\n'))
-      if (d.gone) out.push('elements gone: ' + d.gone)
-      if (out.length <= (a.opened ? 1 : 0)) out.push('no visible changes (what was under the cursor may have closed without hover)')
-      const res = { text: out.join('\n') }
-      if (a.look) { const sh = await doShot(C, { tab: a.tab, name: 'act', viewport: a.viewport }); res.images = [{ type: 'image', data: fs.readFileSync(sh.path).toString('base64'), mimeType: 'image/png' }] }
-      return res
     },
   },
   {

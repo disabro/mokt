@@ -1,6 +1,6 @@
 ---
 name: mokt
-description: "Mokt (also written or dictated as \"mocked\", \"mockt\", \"мокт\") — capture live websites and move layouts between the web and Figma. Sites: \"mokt this site\", \"capture this page\", \"make a stand from the site\", \"grab the modal / menu / popup\", \"capture the hover state\", \"PNG of this block\", \"compare the stand with the site\", \"copy this block one-to-one\", \"try our CSS on the live site\", \"how is this page built\" — whenever the mokt MCP server is available and the task touches a live site. Figma: a pasted dump starting with `=== MOKT v4`, `=== MOKT TEXT`, or any tree of lines like `FRAME \"…\" [#n] 320×100` — even with no request; \"build this from the Figma dump\", \"turn this frame into HTML/CSS\", \"review this layout\"; the reverse — \"put this back into Figma\", \"HTML to Figma\", \"unpack the Figma capture into components\", \"prepare a page for Figma capture\"; \"what should I export from Figma\"; editing a Figma file from a node link via the official Figma MCP. Setup: \"set up / install Mokt\", \"turn on the Mokt bridge\"."
+description: "Mokt (also written or dictated as \"mocked\", \"mockt\", \"мокт\") — capture live websites and move layouts between the web and Figma. Sites: \"mokt this site\", \"capture this page\", \"make a stand from the site\", \"grab the modal / menu / popup\", \"capture the hover state\", \"PNG of this block\", \"compare the stand with the site\", \"copy this block one-to-one\", \"try our CSS on the live site\", \"how is this page built\" — whenever the mokt MCP server is available and the task touches a live site. Figma: a pasted dump starting with `=== MOKT v4`, `=== MOKT TEXT`, or any tree of lines like `FRAME \"…\" [#n] 320×100` — even with no request; \"build this from the Figma dump\", \"turn this frame into HTML/CSS\", \"review this layout\"; the reverse — \"put this back into Figma\", \"HTML to Figma\"; \"what should I export from Figma\"; editing a Figma file from a node link via the official Figma MCP. Setup: \"set up / install Mokt\", \"turn on the Mokt bridge\"."
 license: "Mokt License — free for you and your team; embedding in a product or redistributing needs a commercial licence. See LICENSE.txt."
 ---
 
@@ -12,7 +12,7 @@ Mokt is three parts that speak the same language:
   menus and animations, takes PNGs through the debugger;
 - **the `mokt` MCP server** — the tools for you, the agent; commands reach the extension through a local
   bridge protected by a key;
-- **the "Mokt" Figma plugin** — turns a Figma layout into a text dump and builds layouts back from a dump.
+- **the "Mokt" Figma plugin** — turns selected Figma layers into a text dump for the agent.
 
 Read only the part the task needs:
 

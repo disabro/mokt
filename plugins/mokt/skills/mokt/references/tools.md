@@ -233,12 +233,24 @@ it settles; after a click, key or text at least 0.35 s (a delayed panel), never 
   next;
 - **elements gone** — a count; **address** — if it changed.
 
-`look: true` — a picture of the window too. The page stays as it is: an opened menu is not closed.
+- **⚠** — warnings: a selector matched several elements (the first visible one was used; total and visible
+  counts), a field did not take the text after `type`.
+
+Before the steps `act` waits for the page to finish loading (a `body`, parsing done, up to 10 s). A failure
+mid-navigation reads "the page was loading or changing while act ran": not a site error, call `act` again.
+
+`look: true` — a picture of the window too, in CSS pixels (the window width, not doubled on Retina); `scale: 2` —
+sharper. The page stays as it is: an opened menu is not closed.
 
 ### `eval`: a value from the page
 
 `{"js": "document.querySelectorAll('tr').length"}`. A promise is awaited; its rejection is an error. Up to 50 MB.
 Do not change the page unless the human asks.
+
+The code runs in the page itself, like the DevTools console: `window`, `document`, `fetch`, `localStorage`,
+`sessionStorage` of that tab. `undefined` comes back as `null`. In own-Chrome mode (`serve`) there are none of
+the person's sign-ins or data — check `mode` in `tabs`. A result over 60,000 characters is saved to a file as is
+(`.json` if it is JSON — one `JSON.parse`, no second unwrapping); the response has the path and the start.
 
 ### `scan`: reconnaissance
 
@@ -358,8 +370,8 @@ One object is one action, in order:
 | `{"hover": ".sel"}` | hover with a real mouse (isTrusted): menus on `mouseenter` (rc-menu, Radix) open |
 | `{"freeze": true}` | freeze immediately, in the same command (bridge): with `[{"hover": "@6"}, {"freeze": true}]` a menu that closes itself after a second has no time to close. A separate `freeze` call is too late for it |
 | `{"freeze": true}` in own Chrome (`serve`) | animations pause and focus is emulated until the end of that command; the mouse never leaves in own Chrome, so hovers hold anyway. A separate `freeze` call there only returns a hint |
-| `{"type": ".sel", "text": "…"}` | type text |
-| `{"key": "Escape"}` | a key (careful: Escape closes the whole modal) |
+| `{"type": ".sel", "text": "…"}` | type text with real input: a click on the field and an insert, as from a keyboard. A plain field gets its text replaced; an editor (contenteditable: Slate, Lexical, ProseMirror) gets it at the caret. A selector on a wrapper — the field inside is used. The field did not take the text — `⚠` in the response. `"input": "cdp"` — real input for a plain field too |
+| `{"key": "Enter"}` / `{"key": "Control+a"}` | a real key press (Enter submits a form, Tab moves focus); combos with `+`. Debugger busy — a synthetic event (careful: Escape closes the whole modal) |
 | `{"wait": ".sel"}` / `{"wait": 500}` / `{"wait": {"text": "…"}}` | wait for an element / ms / text. Not needed in `act`: it waits for the effect itself; a fixed `{"wait": ms}` only adds time |
 | `{"expect": {"selector": "button.active", "text": "WR"}}` | wrong state → an error instead of a snapshot of the initial state; the last `expect` of a series is checked again at the moment of the snapshot |
 | `{"idle": 500}` | network is quiet: 500 ms without new loads, no longer than 15 s |

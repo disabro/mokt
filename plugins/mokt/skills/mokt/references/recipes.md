@@ -125,10 +125,9 @@ Two ways, depending on what you need in Figma:
 
 1. **A picture-accurate copy** — open the stand (recipe 1) in Chrome and capture it with Figma's own extension,
    "Capture design". Fast, but the result is flat layers, not components.
-2. **Editable layers** — the Mokt Figma plugin, **Build** tab: give it the stand's HTML (or a block from
-   `extract`, recipe 10) or a v4 dump you wrote, and it builds frames, auto layout, text and images.
-   "Copy code" in the extension menu copies a picked element in the same form. Details and markup
-   rules — [figma.md](figma.md), mode D.
+2. **Editable layers** — the official Figma MCP: the agent builds frames, auto layout, text and images
+   in the file from the stand and its dump ("Copy code" in the extension menu gives the dump of a picked
+   element). Details — [figma.md](figma.md), mode D, and [figma-mcp.md](figma-mcp.md).
 
 ## 9. Compare a stand with the site
 

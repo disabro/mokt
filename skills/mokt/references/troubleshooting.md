@@ -57,6 +57,16 @@ Code is read once at startup — separately by each of the three parts:
 - **`duo`: `unknown command: /duo`** — Mokt's own Chrome is running, but `duo` is captured by the extension menu on the
   page, so it works only through the bridge. Without the bridge — `shot` (`select`, `hideFixed`).
 
+## Typing and `act`
+
+- **`type` changed the text on screen, but the site does not see it** (search, a contenteditable chat) — `type`
+  now uses real debugger input, so the editor gets `beforeinput`. Still `⚠ the field does not contain the typed
+  text` — the site rejected the input: click the field (`input: "cdp"`) and retry; check with `outline`.
+- **`selector "…" matched N elements`** — the first visible one was used. Need another — narrow the selector or use `@N`.
+- **`the page was loading or changing while act ran`** — the page was reloading (formerly `Illegal invocation`,
+  `Cannot read properties of null`). Call `act` again.
+- **`tabs` is empty, no sign-ins** — Mokt's own Chrome is running (`mode: serve`). For the person's Chrome — `restart {"mode":"bridge"}`.
+
 ## Mokt's own Chrome
 
 - **"Chrome Safe Storage" / Keychain prompts on a Mac** — the test Chrome or Mokt's own Chrome

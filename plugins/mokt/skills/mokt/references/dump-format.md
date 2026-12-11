@@ -196,7 +196,7 @@ ICON "Format Icon" [#n] 24×24
 
 ## IDS
 
-`[#n]` in the tree is an alias. The real Figma ids are in `=== IDS ===` as lines `#n 65092:48103`. Components have `key abc123…` next to them — the publish key: an id lives only in its own file, a key works in any file, and the plugin uses it to pull the component from the library when building. The same goes for styles: `fillStyle: Card/Surface · key def456…`. A library component with no id in this file is `#n lib key 5c1ad504…`: the plugin imports the key (first as a component, then as a set). For a set, the variant comes from the node's `variant:` line, and without it the default variant is used. In HTML this is `data-figma-key="…"` and `data-figma-variant="Align=Left"`. You do not need the table for layout; read it only for the return trip into Figma.
+`[#n]` in the tree is an alias. The real Figma ids are in `=== IDS ===` as lines `#n 65092:48103`. Components have `key abc123…` next to them — the publish key: an id lives only in its own file, a key works in any file: with it the Figma MCP (`importComponentByKeyAsync`) pulls the component from the library. The same goes for styles: `fillStyle: Card/Surface · key def456…`. A library component with no id in this file is `#n lib key 5c1ad504…`. You do not need the table for layout; read it only when moving to Figma.
 
 ## Translation to CSS
 
@@ -273,59 +273,6 @@ The names in the dump are a compressed projection of the Plugin API, not a vocab
 | `path:` | `vectorPaths[].data` |
 | `gt [...]` | `gradientTransform` |
 | `crop [...]` | `imageTransform` |
-
-## How to write a dump for building (text → Figma)
-
-The plugin builds the same format it prints. A minimal working dump:
-
-```
-=== MOKT v4 · "Leaderboard empty" ===
-resolvedBackground: #10141a
----
-FRAME "Leaderboard empty" [#1] 472×360
-  layout: VERTICAL · gap 24 · pad [24, 24, 24, 24] · align CENTER/CENTER
-  sizing: FIXED × FIXED
-  radius: 8
-  fill: #161a27 → bg/container
-  RECTANGLE "cover" [#2] 424×264
-    fill: IMAGE (scaleMode: FILL) · asset cover
-    sizing: FIXED × FIXED
-  ⟡ INSTANCE "plate" [#3] 132×132
-    component: plate [#3]
-  TEXT "title" [#4] 240×20
-    sizing: HUG × HUG
-    text: "Nobody yet"
-    font: Roboto SemiBold 17px/20px
-    color: #75839d ←raw
-
-=== IDS ===
-#1 html:section.empty
-#2 html:img.cover
-#3 65374:22722
-#4 html:h2
-```
-
-What matters here:
-
-- `[#n]` is required on every node, and `IDS` must have a line for every `#n`. For new nodes any unique id works (`html:…`); for nodes that already exist in the file, use the real Figma id: the plugin finds the node and places an instance of its master instead of a copy. `ICON … [#n]` works the same way.
-- The pseudo-elements `::before` / `::after` in a dump taken from a page (by the Mokt browser extension; see `sites.md`; also the **HTML → Figma** mode of the plugin) are ordinary nodes named `class::before`, with `html:class::before` in IDS: the first child (`::before`) or the last child (`::after`) of their element. An online dot, a row highlight, a fade at the edge of a list are all these. Counters (`counter()`) are not carried over as text — a note is written instead.
-- A dump taken from a page may end with a `=== WARNINGS ===` section (after IDS, lines `- …`) — what the capture did not carry over or carried over approximately: a mask that could not be read, an image that was not downloaded, styles inlined by the plugin. The builder skips it; an agent should read it first.
-- `gap` can be negative (`layout: HORIZONTAL · gap -8`) — an overlapping stack; in Figma that is a negative itemSpacing.
-- Properties are written strictly as in the legend above: `layout: VERTICAL · gap 24 · pad [t, r, b, l]`, `sizing: FILL × HUG`, `fill: #hex @ NN% → token | ←raw`, `stroke: … w=1 INSIDE`, `font: Family Style 14px/16px`. Defaults may be omitted.
-- Auto-layout children have no `position:`; `position:` only on children of a parent without `layout:` and on `absolute: true`.
-- `range: [12, 27) · color #cfd9ef ←raw · font Roboto Bold 13px · underline` — a part of the text that looks different: a half-open interval over the characters of `text`, only the differences from the base (the node's `color:`/`font:`). There may be several lines. In HTML this is a `<span>` with another colour/weight/size inside the text.
-- `svgKey: 3fa…` — a fingerprint of the SVG geometry. The archive component and the card's icon share the same one — the icon is built as an instance of the component. `tint: #b5c3db` — the colour the instance is recoloured with (an icon on a CSS mask).
-- Variant sets from HTML: a container `data-figma-set="profile/badges/levels"` becomes a `COMPONENT_SET` with that name, and its children `data-figma-component="Level=19"` become variants. Naming scheme: a path for the component or set, properties for variants, short meaningful names for inner layers.
-- A set from a build looks hand-made: a `#9747FF` frame, 1 px `INSIDE`, dashed 10/5, sized by its variants (height HUG; width HUG if the row does not wrap). Do not write your own frame unless you need a different one.
-- `instanceOf: profile/mini-profile/action` + `variant: State=Default` — a card element is built as an instance of a variant from a set in the same build; the label and icon go in as overrides. In HTML: `data-figma-instance-of` and `data-figma-variant`.
-- `layout: GRID · gap 8/12` + `grid: cols 200 1fr hug · rows …` + `cell:` on the children — a Figma grid (see the node legend). Figma cannot put two areas in one cell — make the second child absolute.
-- A root `Заметка · <группа>` is an explanation in plain language; the plugin puts it first in the row of blocks of that group (on the left). The row is the name path without its last part: `profile/mini-profile/…`. A root `Подпись · <имя блока>` goes under that block. (`Заметка` = "note", `Подпись` = "caption"; `<группа>` = group, `<имя блока>` = block name.)
-- `<meta name="figma-width" content="390">` in a page is the width of the window in which the plugin renders it (media queries, `vw`); without the tag, the "width" field is used.
-- `<meta name="figma-base" content="https://…/prototype/figma.html">` — the address of the page on the server: a dropped file gets tied to the link and takes its images from there, even if the browser renamed it. An animated GIF arrives as its fullest frame.
-- `asComponent: true` — after the build the node becomes a component named after the node (icons and badges from the archive: afterwards instance swap works on them). In HTML it is the attribute `data-figma-component="Name"`.
-- Assets: `asset name` and `shape: … · name.svg` — files with these names go into `figma-assets/`. Figma takes PNG/JPEG/GIF up to 4096 px; the plugin converts WebP/AVIF to PNG and scales larger images down itself, and says so in the report.
-- What cannot be built from text — `vector` without a file, a component that is not in the file — the plugin replaces with a placeholder and lists in the report; do not hide this, let the user see it.
-- If you write loosely (`padding 24`, `gap` on a separate line, `at (9, 1)`, properties separated by commas, nodes without `[#n]`), the plugin normalises the text itself and shows a list of assumptions. This is a safety net: every assumption is a place where it guessed for you. Write by the format.
 
 ## Russian tokens in the dump
 
