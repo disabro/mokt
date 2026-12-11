@@ -1,0 +1,24 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "mokt",
+  "displayName": "Mokt",
+  "version": "1.0.0",
+  "description": "Lets your AI agent capture web pages with their styles, images and interactive states, and recreate them in your project. Runs locally: no server, no accounts, no telemetry.",
+  "homepage": "https://mokt.dev",
+  "repository": "https://github.com/disabro/mokt",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "web",
+    "design",
+    "html",
+    "css",
+    "screenshots",
+    "chrome"
+  ],
+  "logo": "plugins/mokt/assets/logo.png",
+  "suggestedPrompts": [
+    "Capture the pricing section of this page and rebuild it in my project",
+    "Take PNG screenshots of my landing at 375 and 1440 px",
+    "Compare my local build with the live page"
+  ]
+}

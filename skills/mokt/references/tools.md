@@ -1,0 +1,380 @@
+# Mokt tools reference
+
+The `mokt` MCP server is `tools/mokt-mcp.js`: stdio, no dependencies (Node 22+). It runs on top of
+`tools/ir-capture.js` and sends commands to its port 127.0.0.1:8799. The page snapshot and the steps
+themselves run in a browser: the bridge, Mokt's own Chrome, or the guest (see the Mokt README, "four entry
+points").
+
+
+## Connect
+
+The easiest way is the Claude Code plugin `mokt`:
+
+```bash
+claude plugin marketplace add <owner>/mokt
+claude plugin install mokt@mokt
+```
+
+Or add the server manually:
+
+```bash
+claude mcp add mokt -- node <path>/tools/mokt-mcp.js
+```
+
+Claude Desktop, in `claude_desktop_config.json`:
+`{ "mcpServers": { "mokt": { "command": "node", "args": ["<path>/tools/mokt-mcp.js"] } } }`
+
+Check: `/mcp` → `mokt` has 19 tools (`tabs`, `open`, `close`, `outline`, `scan`, `act`, `page`, `shot`,
+`eval`, `duo`, `hotspots`, `probe`, `freeze`, `spec`, `compare`, `extract`, `try`, `restart`, `run`). Fewer
+means an old process is running: reconnect.
+
+Environment variables: `MOKT_MODE` is `auto` (default: if the port is taken, work with whatever is there;
+if it is free, start Mokt's own Chrome), `bridge` (start the bridge), or `attach` (start nothing);
+`MOKT_PORT` (8799), `MOKT_GUEST_PORT` (8796), `MOKT_OUT` (`~/Downloads/mokt`),
+`MOKT_HEADLESS=1` (own Chrome without a window), `MOKT_PROFILE` (`~/.mokt/chrome-profile`).
+
+## Workflow
+
+1. `tabs`: which browser (`mode`: `bridge` or `serve`), versions, tabs with their `id`. Lines starting with `⚠ …`
+   at the top of a response mean something is out of date: "restart it" → `restart`; "reconnect mokt"
+   → tell the human.
+2. `open`: the address in a **new tab**; the response has `tabId`. Use `tab: tabId` everywhere after that.
+3. `outline`: page structure, `@N` numbers and the hotspot map (automatic). Need only the main area? Use `select` or
+   `exclude: "chrome"`.
+4. Buttons, menus, toggles: `act` — steps (click, hover, key) and back comes what changed and what appeared, with
+   fresh `@N`. Cheaper than `shot` + `eval` after every click.
+5. First page: step by step with `page` / `shot` / `duo`. The `shot` picture comes in the response — no need to read
+   the file.
+6. The rest of the similar pages: one `run`.
+7. Data from the page: `eval`, or `evaluate` inside `run`, not the stand HTML. Style values: `spec`.
+8. Your own tab: `close` it (the human goes back to the tab that was active).
+
+**Tabs.** `url` without `tab` on `open`, `outline`, `scan`, `shot`, `spec`, `extract`, `try` opens a new
+**inactive** tab (its id is in the response): the human keeps their own tab in front. Chrome does not render a
+background tab by itself, so for snapshots and steps (`shot`, `try`, `page`, `duo`, `act`, `run`) the bridge turns on
+focus emulation for it: to the page it is visible and focused, frames run, timers are not throttled, and the snapshot
+is taken in place. The tab does not switch and the Chrome window does not come to the front, even when minimized. If
+the tab's debugger is busy (DevTools open), the bridge falls back to briefly activating the tab. `outline`, `spec`,
+`eval`, `extract` run without emulation (page timers fire once per second there).
+`foreground: true` on `open` makes the tab active right away; `newWindow: true` opens it in its own window. `tab` is an id from `tabs` or `open` (a number
+with the bridge, 32 characters with own Chrome). A piece of the address is a fallback: a site can change its address
+by itself (a clip feed rewrites it to the current clip), and the tab "disappears". `sameTab: true` on `open` opens the
+address in the active tab. `page` with `url` opens its own tab and closes it afterwards; `run` also uses its own tab
+and closes it at the end.
+
+## Hotspots, automatically
+
+Mokt finds the "live" parts of a page that you cannot see without a mouse, without being asked:
+
+| Tool | What it adds on its own |
+|---|---|
+| `open` | a summary: how many hotspots and the main ones |
+| `outline` | the full map at the end of the outline |
+| `page` | the map plus a hover pass showing what appears (tooltips, popups), in `_src-<name>.hotspots.txt` next to the stand |
+| `extract` | hotspots inside the extracted block (in the response and as a comment in the file) |
+
+The map:
+
+```
+hotspots: 4 (hover reveals 1 · cursor 1 · tooltips 1 · expands 1)
+hover reveals (1):
+  div.player @6 «kenji1337» → div.pop (hidden now) (opacity)
+expands (1):
+  button.more @9 «More» → menu [closed]
+cursor without a button (1):
+  div.map-tile @7 · cursor pointer «bhop_1» · onclick
+tooltips (1):
+  span.rank @8 — «Rank 12: Guardian»
+what appears (pass over 1 hotspots):
+  hover on div.player @6 → appeared: div.pop 176×46 «Stats: 1250 Elo, 64% wins»
+```
+
+Sources: `:hover` / `:focus` rules from CSS (what they show on hover, even what is hidden right now), a custom cursor
+without a button (div "buttons"), `title` and `data-tooltip`, `aria-haspopup` / `aria-expanded`. Identical ones are
+shown as "×N". `@N` numbers are shared with `outline`: step `{"hover":"@6"}`. The latest map of a page is also saved to
+`~/Downloads/mokt/hotspots/<site>/<path>.txt`. The automatic pass only hovers and never clicks anything.
+
+Deeper: `probe`. `click: true` also opens expanders (dangerous ones, such as "Log out", "Delete", "Buy", "Send",
+are skipped; whatever opens is closed with the same click; if the address changes, it goes back). `shots: true` takes a
+PNG of everything that appears; `limit` is how many hotspots (12). `hotspots` returns the map on its own (`within`:
+inside a block; `styling`: also rules that only change color). `freeze` is the extension's freeze (bridge): a hover
+tooltip stays on screen.
+
+## Loss collector, automatically
+
+After each `page` (a single snapshot, not a series) Mokt compares the stand with the live page on its own. Before the
+snapshot it marks up to 150 notable elements and records how they look; after it, it opens the stand through its own
+local server (not `file://`) and checks the same elements. The response has `losses`:
+
+```json
+"losses": { "checked": 150, "found": 3, "byCause": { "font file did not load": 2, "::before lost": 1 },
+  "file": ".../_src-bhop.losses.json", "examples": ["h3.title «Leaders»: font Inter loaded → not loaded", …] }
+```
+
+Causes: the element did not make it into the stand (closed shadow DOM, iframe, canvas, inserted later by a script); an image
+or background file was not downloaded; a background image or gradient was lost; a different font family, or the font
+file did not load; different text styles; text or background color; border radius; opacity (an animation froze on a
+different frame); lost `::before` / `::after`; different size; the element is hidden in the stand (wrong state); empty
+canvas (WebGL without a frame). `warning` in `losses` means almost nothing was visible on the live page: "0 losses"
+does not mean "all good" here, so open the stand and look. Details for each element are in `_src-<name>.losses.json`
+next to the stand; a summary of all snapshots is in `~/.mokt/losses.jsonl` (which losses repeat from site to site,
+i.e. what to fix in Mokt). `losses: false` on `page` skips the check; `lossMax` sets how many elements (150).
+
+## Tools
+
+Common parameters: `tab` is a tab id (or a piece of the address; without it, the active tab); `url` opens in a new
+tab; `guest: true` is the guest without sign-in; `viewport` is the window size for the snapshot; `steps` are steps
+before the snapshot; `out` is a file or a folder (then `<name>.<extension>` inside it).
+
+### `viewport`
+
+`{"width":1100,"height":900,"dpr":2}`, or a list of widths `[1000, 1100, 1280]`, which gives one file per width
+(`-w1000`, `-w1100`…). Default height is 900. One size is remembered for the tab: later commands on it use it by
+themselves, no need to pass `viewport` again (`open` with `viewport` remembers it too). Through the bridge the human's
+window does not change: the size is emulated by the debugger for each command. In own Chrome the size stays on the
+tab between commands and is re-applied only when it changes. `eval` does not set the size. Own Chrome without `viewport` is
+1440×900 (the window is set at launch and kept between commands; the visible area is about 1440×813); the bridge without `viewport` uses the window as it is. `dpr` 1–4 is the PNG density.
+
+### `outline`: page outline
+
+Structure and relations instead of HTML: the home page of a typical site is ~1,300 tokens, its HTML is ~123,000.
+
+```
+main 860×900
+  tabs .tabs 812×36
+    tab "Overview" [active] @1 · tab "Analytics" @2
+  button "By groups" @3
+  section .progress 772×213
+    text "Overall progress"
+  table 136×240 #maps
+    text "bhop_1" · text "01:12"
+    … ×7 more like it: "bhop_2 02:03", "bhop_3 00:58", …
+layers above the page:
+  button "Support chat" @4 · fixed z=5 at 1028,828
+```
+
+- indentation shows what belongs to what; identical siblings: the first one and "… ×N more like it"; simple siblings
+  (menus, tabs) on one line, separated by " · ";
+- `[active]`, `[open]`, `[closed]`, `[disabled]`, `[checked]` are states; `→ dialog`, `→ #id` is what it opens;
+- `@N` is the number of a button, link, field, layer or `label` line (an element named only by `aria-label`: a
+  timeline marker, an area): step `{"click":"@2"}`. The `data-mg` mark lives in the DOM until
+  the page reloads, and the number does not change: a repeated `outline`, `hotspots`, `probe` return the same `@N`; new
+  elements get the next numbers. After a reload (`page` with `url`, `run` with `open`) use text or a selector;
+  `selectors: true` prints selectors for buttons without unique text;
+- `select`: only that block; `exclude: "chrome"`: without header, nav, aside, footer; or a list of selectors;
+- `max`: line limit (400).
+
+### `page`: the page as one HTML file
+
+The DOM as it is on screen now, all CSS from the CSSOM, images and fonts embedded, scripts removed. It opens without
+the site and is the base of a stand.
+
+Web components carry over: an open shadow root goes into the file as declarative shadow DOM
+(`<template shadowrootmode="open">` inside the host), its `adoptedStyleSheets` as `<style>` inside the template, and
+custom elements are defined empty so `:not(:defined)` rules do not hide them. A closed shadow root cannot be read —
+the host is empty in the stand and the loss check reports it.
+
+```json
+{ "name": "bhop", "url": "https://example.com/leaderboard/bhop", "viewport": { "width": 1920, "height": 1080 },
+  "assets": "files", "shots": [
+    { "name": "base", "steps": [] },
+    { "name": "groups", "steps": [{ "click": { "text": "By groups" } }, { "expect": { "text": "Groups" } }] } ] }
+```
+
+- without `url`: the tab as it is (the state you already reached); with `url`: a new tab;
+- `shots`: a series of states from one page load; the steps of each continue from the previous one. The address may
+  change without a reload (tabs, filters via `pushState`). Files are `_src-<name>-<shot>.html`;
+- `assets: "files"`: resources as files in `_src-<name>_files/` next to it (otherwise a page with hundreds of
+  thumbnails weighs 100 MB); each shot in a series gets its own folder;
+- `network: true`: the site's requests (XHR, fetch) in `.network.json`;
+- the response has `path`, `bytes`, `failed` (what did not load), `blocked` (Cloudflare challenge page; the file goes
+  to `_blocked/`), `failedAll` (404s shared by all shots, as one list).
+
+### `shot`: PNG
+
+```json
+{ "name": "maps", "tab": "profile", "viewport": { "width": 1100, "dpr": 2 },
+  "from": ".tabs", "to": "#maps tr:nth-child(5)", "padding": 16, "hideFixed": true,
+  "rects": { "progress": ".progress" } }
+```
+
+- `full`: the whole page; `select`: a block; `from` + `to`: a frame around both ("from the tabs to the 5th row");
+  without them: the visible window; `padding`: margins, px;
+- `hideFixed`: hide fixed elements (header, chat button), except the one that contains the cut-out; `hide`: your own
+  selectors;
+- `rects`: block frames in the response, in document CSS pixels and `inShot` (in the frame), with border radius;
+- the response has `path`, `px` (image size), `clip` (the cut-out in CSS px), `window` — and the picture itself:
+  no need to open the file. `look: false` — only the file (a series of PNGs you do not need to see). Over 8000 px
+  per side or 3.4 MB — no picture in the response, only the file;
+- Chrome's limit is 16,384 px per side: anything longer is cut at the bottom with a warning.
+
+### `duo`: a block separate from the background (bridge only)
+
+`screen.png` (the screen), `background.png` (without the block, the dimming overlay stays), `background-clean.png`
+(without the dimming), `modal.png` (the block on transparent, with its shadow), `block.png` (the block by its frame and
+border radius, with the page color under it, so there are no see-through gaps between parts), `layout.json` (where the
+block is: `modal.box` in screen CSS px, radii, buttons and fields inside with their frames). `select` is the block;
+`viewport` with `dpr` sets image density.
+
+### `act`: steps and what they changed
+
+```json
+{ "tab": "…", "steps": [{ "click": { "text": "Replay", "within": "nav" } }] }
+```
+
+The same steps as everywhere (`click`, `hover`, `key`, `type`, `wait`; the target is a selector, `@N` from `outline`
+or `{"text": …}`). After the steps `act` waits for the effect itself: the first DOM change (up to 0.5 s), then until
+it settles; after a click, key or text at least 0.35 s (a delayed panel), never more than 1.5 s. A call usually takes
+0.15–0.6 s, so do not add `{"wait": ms}` steps. The response:
+
+- **changed** — buttons whose state or label changed: `[pressed=false] → [pressed=true]`,
+  `«Speed 1x» → «Speed 2x»`, `[active]`; hidden ones do not count;
+- **appeared** — an `outline` of what became visible (up to three pieces), with fresh `@N`: click those
+  next;
+- **elements gone** — a count; **address** — if it changed.
+
+`look: true` — a picture of the window too. The page stays as it is: an opened menu is not closed.
+
+### `eval`: a value from the page
+
+`{"js": "document.querySelectorAll('tr').length"}`. A promise is awaited; its rejection is an error. Up to 50 MB.
+Do not change the page unless the human asks.
+
+### `scan`: reconnaissance
+
+What opens popups, menus, modals; what is already open; fixed elements. Lines of the form
+"selector | text | popup | expanded". `outline` is usually enough.
+
+### `spec`: measurements for comparison
+
+`{"tab": 12, "selectors": {"header": ".modal header", "button": ".modal .btn"}, "viewport": {"width": 1920}}` →
+one line per selector:
+
+```
+header | box 264,215 772×49 · font 700 15px/normal Arial · color #ffffff · bg #1f2535 · pad 16px · radius 16px 16px 0px 0px · text Overall progress
+```
+
+`box` is x,y in document CSS px plus size; `font` is weight, size/line height, family; colors in hex;
+`pad`, `margin`, `border`, `radius`, `layout` (flex/grid, gap, alignment), `shadow`, `opacity`, `text`;
+`n` is how many elements matched. The **visible** one is measured (the one with the most area in the window; in a feed
+the first card is often off screen): `n 24 (visible: 3rd)`. Same for `extract`, `shot`, `duo`. `props` adds more
+properties. One call instead of a dozen `eval`s.
+
+### `compare`: site vs stand
+
+`{"a": {"tab": 12}, "b": {"url": "http://localhost:8791/stand.html"}, "selectors": {...}, "viewport": {"width": 1920}}`
+runs the same `spec` on both; the response has only the differences: `header.radius: 16px … → 12px …`. "match" means it
+carried over one to one. Numbers in px use a `tolerance` (0.5). For the box only the size is compared (the block sits
+in different places); `positions: true` compares coordinates too. The match count `n` is not compared. If the classes
+on the site and in the stand differ, give selectors for each side: `{"title": [".info", ".hlf-titlerow"]}`.
+`shot: {select: …}` also takes a PNG of both for a visual check.
+
+### `extract`: a block from the site into a stand, one to one
+
+`{"tab": 12, "select": ".signup-modal", "name": "signup", "viewport": {"width": 1920}}` → `extract-signup.html`
+(opens by itself) and `extract-signup.css`:
+
+- the block's HTML, with open shadow DOM (`<template shadowrootmode>`), without scripts, with absolute URLs;
+- only the block's CSS: rules whose selectors match the block and its descendants (including `:hover`, `::before`),
+  inside their own `@media` / `@supports` / `@layer` / `@container`; `@keyframes` only for animations in use,
+  `@font-face` only for fonts in use;
+- the block sits inside wrappers of its ancestors: the same tags and classes, `display: contents` (no layout of their
+  own). Rules like `.hcPmuh .info` are written through an ancestor and would not apply without it. The `<html>` and
+  `<body>` classes (theme) go on the file's `<html>` and `<body>`;
+- the `.mg-extract` wrapper: the width of the parent's content (percentages and `calc(100% − …)` are computed as on the
+  site), values inherited from ancestors (font, color, line height) and CSS variable values;
+- out of several matches, the visible block is taken.
+
+To check the transfer, `compare` the site with the `extract` file: it should say "match". Stylesheets from other
+domains that cannot be read (CORS) are listed in `skippedSheets`.
+
+### `try`: try our CSS on the live site
+
+`{"tab": 12, "cssFile": "/path/stand/modal.css", "shot": {"select": ".modal"}, "before": true, "viewport": {"width": 1920}}`
+applies the styles on top of the page, takes a PNG (`before: true`: also one before), then removes the styles. `js`
+adds code; it cannot be rolled back, so the page reloads after the snapshot (`reload: false` keeps it). With CSS only,
+"before" and "after" are taken in one command: CSS animations are paused, our stylesheet is switched on between frames,
+and if a feed or carousel managed to change the DOM, the pair is retaken (up to 6 times); `frame` in the response says
+whether it came out as "one frame". Then everything goes back as it was.
+
+### `restart`: restart the bridge and the extension
+
+Use it when the response has `⚠ … restart it` or `⚠ the extension in Chrome is …, disk has …`. The bridge on the port is restarted with the same parameters (from `/info`; for an old one, from the process on
+the port), then the extension is reloaded from disk (`/reload`). It waits until the extension reconnects (up to 45 s). The MCP server does not restart itself this way: it
+is reconnected in `/mcp`.
+
+`mode: "bridge"` — the person wants you to work in their own Chrome (their sign-ins): the bridge starts in place
+of Mokt's Chrome. `mode: "own"` — back. If the extension is not connected yet, the server itself puts the key on the
+person's clipboard (the value never appears in the response): tell them to right-click the Mokt icon → "Options" → paste
+the key. Never read, search for or paste the key yourself.
+
+### `run`: a script over many pages
+
+Like Cloudflare's Code Mode: intermediate responses do not go through the context; you get the result. The code is the
+body of an async JS function:
+
+```js
+const urls = ['https://example.com/profile/1', 'https://example.com/profile/2']
+await each(urls, async (u, i) => {
+  await open(u)
+  await expect({ selector: '.tabs' })
+  await click('Analytics', { within: 'main', expect: 'Overall progress' })
+  const rank = await evaluate(() => document.querySelector('.rank').textContent)
+  const p = await shot('profile-' + i, { select: '.progress', padding: 16, hideFixed: true })
+  await sleep(30000)                       // Cloudflare: pause between pages
+  return { rank, png: p.path, box: p.clip }
+})
+return 'done'
+```
+
+The first `open` without `tab` opens a new tab of its own; all later steps run in it, and it is closed at the end
+(`keepTab: true` keeps it; its id is in the response).
+
+API: `open(url, {idle})` · `click("Text" | ".sel" | "@N", {within, role, nth, expect, cdp})` ·
+`expect("text" | {selector, text, contains, timeout})` · `wait(".sel" | ms)` · `idle(ms)` ·
+`steps([...])` · `evaluate(fn, ...args)`: `fn` runs on the page · `outline({select, exclude})` ·
+`page(name, {...})` · `shot(name, {...})` · `duo(select, {name, ...})` · `rects({name: selector})` ·
+`spec(selectors)` · `extract(select, {name})` · `hotspots()` · `probe({click, shots})` · `freeze(true | false)`: the extension's freeze (bridge; it does not stop a `setInterval` started before it) ·
+`viewport({width, height, dpr})`: for the next snapshots · `useTab(id or piece of the address)` · `log(...)` ·
+`sleep(ms)` (up to 30 s) · `each(items, fn)`.
+
+- `each` gives one row per item: `ok` and what the function returned, or the error reason; one failure does not stop
+  the run;
+- the response: `rows`, `result` (what `return` returned), `log`, `failedAll`, `sheet` (an HTML sheet with all PNGs and
+  rows, to look at), `error` if the script failed outside `each` (what was captured before that stays);
+- `timeout`: seconds for the whole run (600); when it runs out, the remaining rows are "not started";
+- work through the first page step by step: you cannot guess selectors and framing without `outline`;
+- the script has no `require`, `process`, files or network, only the browser.
+
+## Steps
+
+One object is one action, in order:
+
+| Step | What it does |
+|---|---|
+| `{"click": ".sel"}` / `{"click": "@4"}` | click by selector / by number from `outline` |
+| `{"click": {"text": "Analytics", "within": "main", "role": "tab"}}` | click by text: among matches, `role` first, then tabs and buttons; menu links, header and footer last; a tie is an error with a list; `nth` picks which one; `contains` matches a substring; `timeout` waits for it to appear |
+| `{"click": …, "input": "cdp"}` | a real mouse (isTrusted), for lists that do not open on a programmatic click |
+| `{"hover": ".sel"}` | hover with a real mouse (isTrusted): menus on `mouseenter` (rc-menu, Radix) open |
+| `{"freeze": true}` | freeze immediately, in the same command (bridge): with `[{"hover": "@6"}, {"freeze": true}]` a menu that closes itself after a second has no time to close. A separate `freeze` call is too late for it |
+| `{"freeze": true}` in own Chrome (`serve`) | animations pause and focus is emulated until the end of that command; the mouse never leaves in own Chrome, so hovers hold anyway. A separate `freeze` call there only returns a hint |
+| `{"type": ".sel", "text": "…"}` | type text |
+| `{"key": "Escape"}` | a key (careful: Escape closes the whole modal) |
+| `{"wait": ".sel"}` / `{"wait": 500}` / `{"wait": {"text": "…"}}` | wait for an element / ms / text. Not needed in `act`: it waits for the effect itself; a fixed `{"wait": ms}` only adds time |
+| `{"expect": {"selector": "button.active", "text": "WR"}}` | wrong state → an error instead of a snapshot of the initial state; the last `expect` of a series is checked again at the moment of the snapshot |
+| `{"idle": 500}` | network is quiet: 500 ms without new loads, no longer than 15 s |
+| `{"scroll": "end"}` / `{"scroll": ".sel"}` | scroll to the end while content keeps loading (`in`: a scroll area of its own) / to an element |
+| `{"eval": "js"}` | run code; the value goes to `evals` in the response |
+| `{"hide": ".cookie"}` | remove a node from the `page` file |
+| `{"width": 1920, "height": 1080, "dpr": 2}` | window size until the command ends (in MCP `viewport` is easier) |
+
+## How to spend fewer tokens
+
+- To understand a page, use `outline` with `select` or `exclude: "chrome"`, not the stand HTML.
+- To compare styles, use `spec` / `compare` in one call, not an `eval` per property.
+- For repeated pages, use `run`: one call instead of dozens.
+- For data, use `eval` that returns the finished answer (`.length`, `textContent`), not the whole DOM.
+- MCP responses are already compact: no empty fields, 404s as one list (`failedAll`), reconnaissance as lines.
+- Look at PNGs selectively: the `sheet` from `run` shows all frames on one page.
+- What a click did: `act`, not `shot` + `eval` — one turn instead of three.
+- The `shot` picture is already in the response — no `Read` of the file; do not need it — `look: false`.

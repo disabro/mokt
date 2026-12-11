@@ -27,7 +27,7 @@
         "shortDescription": "Recreate web pages locally",
         "longDescription": "Mokt lets your agent study a web page the way a developer would and rebuild it in your project. It opens the page in a separate Chrome window on your computer, captures the page with its styles, fonts and images as a working HTML file, takes PNG screenshots of the page or a block at the width you need, records hover and click states, and compares your build with the original. Everything runs on your computer: Mokt has no server, no accounts and no telemetry. Results are saved to ~/Downloads/mokt. Needs Node.js 22 or newer and Google Chrome.",
         "developerName": "Denis Zhelonkin",
-        "category": "Developer tools",
+        "category": "Developer Tools",
         "capabilities": [
           "Capture a web page as a working HTML file",
           "PNG screenshots of a page or a block",

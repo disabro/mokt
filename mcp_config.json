@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "mokt": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/plugins/mokt/tools/mokt-mcp.js"
+      ]
+    }
+  }
+}

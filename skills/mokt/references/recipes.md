@@ -1,0 +1,205 @@
+# Mokt recipes: tasks step by step
+
+All calls are tools of the `mokt` MCP server ([tools.md](tools.md)). The same JSON also goes to `ir-capture`
+over HTTP, except for what only MCP can do: `viewport`, click by text with `within`, `@N`, `shot`,
+`spec`, `compare`, `extract`, `try`, `run`, `guest`.
+
+Before any task: `tabs` — which browser is in use, and is there a `⚠` (stale MCP, bridge or extension — `restart`).
+For a site: `open` it in a new tab, then pass `tab: <tabId>`, and `close` at the end.
+
+## 1. Page stand
+
+A site page as a single file that you refine and show to developers.
+
+1. `outline` — make sure the page is in the right state (logged in, tab, filter).
+2. `page`:
+   ```json
+   { "name": "bhop", "url": "https://example.com/leaderboard/bhop",
+     "viewport": { "width": 1920, "height": 1080 }, "assets": "files",
+     "steps": [{ "idle": 800 }, { "hide": ".cookie-banner" }] }
+   ```
+   Width 1920: in a narrow window the site changes its layout (the sidebar disappears). Pages with hundreds
+   of images — `assets: "files"`, otherwise you get 100 MB of base64.
+3. Look at `losses` in the response: Mokt has already compared the stand with the site. `found: 0` means everything
+   carried over; otherwise the reasons, per element, are in `_src-<name>.losses.json`.
+4. Check the rest of the response, not the HTML: `blocked` — a Cloudflare challenge page, capture again later; `failed` — 404s
+   on the site itself (icons, avatars) — this is normal; a small size (< 200 KB for a page that usually weighs
+   megabytes) — something is wrong.
+5. Open the file and compare it with the site by eye (or take a `shot` of the same page next to it).
+
+Open a stand made with `assets: "files"` through a local server (`python3 -m http.server` in the stand folder),
+not `file://`: the browser does not load fonts from `file://` (CORS).
+
+## 2. All states of a modal, list, tabs
+
+1. `outline` — find the buttons and their numbers `@N` (or their texts).
+2. `page` with `shots`, without `url` — the tab as it is, one load:
+   ```json
+   { "name": "configs", "assets": "files", "shots": [
+     { "name": "base", "steps": [] },
+     { "name": "dd-open", "steps": [{ "click": "@7", "input": "cdp" }, { "expect": { "text": "PRO players" } }] },
+     { "name": "pro", "steps": [{ "click": { "text": "PRO players", "within": "[role=listbox]" } }, { "idle": 500 }, { "expect": { "selector": ".select-button", "contains": "PRO" } }] } ] }
+   ```
+3. Give every state an `expect`: if the click went to the wrong place, that shot fails instead of silently capturing
+   the original page. The last `expect` is checked once more at the moment of the shot, so a list that
+   closed by itself is caught too.
+4. The list does not open on a programmatic click — use `"input": "cdp"` (a real mouse).
+5. Close a dropdown with a second click on its button, not Escape: Escape closes the whole modal.
+
+Hover (tooltip, hover menu): a `{"hover": ".sel"}` step before the shot. For a human — the extension menu,
+"Freeze".
+
+## 3. Image for a post
+
+The block sharp, the page as background, the right width.
+
+1. `outline` with `exclude: "chrome"` — find the block.
+2. The whole page as background:
+   ```json
+   { "name": "bg", "tab": "profile", "full": true, "hideFixed": true, "viewport": { "width": 1100, "height": 900, "dpr": 2 } }
+   ```
+3. The block:
+   - a piece "from … to …" — `shot` with `from`, `to`, `padding`:
+     `{ "name": "maps", "tab": "profile", "from": ".tabs", "to": "#maps tr:nth-child(5)", "padding": 16, "hideFixed": true, "viewport": { "width": 1100, "dpr": 3 } }`;
+   - the block separate from the background — `duo` (bridge only): `block.png` — cut along the border and corner radius, with the page
+     color underneath, no gaps; `modal.png` — on transparent, with its shadow;
+   - to pick a width — `viewport: [1000, 1100, 1280]`, one file per width.
+4. To align them: `rects` from `shot` (or `modal.box` from `duo`) give the block position in CSS pixels; in image
+   pixels multiply by `dpr`.
+5. If the site shows a "me" row and personal data — capture as a guest: `"guest": true` ([recipe 6](#6-page-without-login)).
+
+## 4. Figure out how a site works
+
+Buttons, states, modals, requests — without a stand.
+
+1. `outline` screen by screen; `exclude: "chrome"` — the header and menu repeat on every screen.
+2. What opens popups — the `→` arrows in `outline`; for more detail — `scan`.
+3. Data — `eval`: `{"js": "[...document.querySelectorAll('table tr')].map(r => r.innerText)"}`.
+4. Which requests the site sends — `page` with `"network": true` and steps: `.network.json` has the request, status,
+   response (JSON parsed) for each step. Only XHR and fetch to the site's own domain; cookies and headers are not recorded.
+5. Report as text: screens, states, transitions. Do not read the HTML.
+
+## 5. Many pages of the same kind
+
+20 profiles, leaderboard modes, product cards.
+
+1. The first page — step by step (recipes 1–3): selectors, `expect`, the frame, a visual check.
+2. The rest — `run`:
+   ```js
+   const urls = [/* … */]
+   await each(urls, async (u, i) => {
+     await open(u)
+     await expect({ selector: '.player-plate' })
+     const stats = await evaluate(() => ({ rank: document.querySelector('.rank')?.textContent, maps: document.querySelectorAll('.map').length }))
+     const p = await shot('p-' + i, { select: '.progress', padding: 16, hideFixed: true })
+     await sleep(30000)
+     return { ...stats, png: p.path }
+   })
+   ```
+   `viewport: {"width": 1100, "dpr": 2}` on `run` applies to all shots.
+3. **Pause 30 s between pages.** Cloudflare 1015 fires after 8–13 loads in a row, and the ban
+   lands on the person's IP — their normal browser also sees "Access denied" for 10–15 minutes. Warn
+   the person before a batch. A page with hundreds of images is hundreds of requests.
+4. Check `rows`: `ok: false` — the reason is in the row; state checks (`expect`, numbers from `evaluate`)
+   catch empty clicks. The `sheet` — all frames on one page.
+5. A batch of stands without MCP — `ir-capture --bridge pages.json` (the `ir-capture` command line): 30 s pause
+   and a stop at the first challenge page.
+
+## 6. Page without login
+
+`"guest": true` on `page`, `shot`, `outline`, `run`, `eval` — a separate headless Chrome without cookies
+(port 8796, temporary profile, deleted when MCP exits). On many sites a guest and a logged-in user see different pages:
+for example, a guest gets a promo above the table and a truncated table, a logged-in user gets their own row first.
+
+With login — the bridge (the person's Chrome with all their logins) or Mokt's own Chrome where the person logged in once.
+A site behind Cloudflare Access or with a code from email — the person logs in themselves; the agent does not enter codes.
+
+## 7. The site blocks automated Chrome
+
+Mokt's own Chrome (`--serve`) runs with the automation flag, and some sites stop it ("Just a
+moment"). Then use the bridge: the commands run through the extension in the person's normal Chrome.
+
+## 8. Move a stand to Figma
+
+Two ways, depending on what you need in Figma:
+
+1. **A picture-accurate copy** — open the stand (recipe 1) in Chrome and capture it with Figma's own extension,
+   "Capture design". Fast, but the result is flat layers, not components.
+2. **Editable layers** — the Mokt Figma plugin, **Build** tab: give it the stand's HTML (or a block from
+   `extract`, recipe 10) or a v4 dump you wrote, and it builds frames, auto layout, text and images.
+   "Copy code" in the extension menu copies a picked element in the same form. Details and markup
+   rules — [figma.md](figma.md), mode D.
+
+## 9. Compare a stand with the site
+
+The usual loop: go to the live site and compare it with the stand.
+
+1. `open` the site and the stand (`http://localhost:…`) — two `tabId`s.
+2. `compare`:
+   ```json
+   { "a": { "tab": 12 }, "b": { "tab": 13 }, "viewport": { "width": 1920, "height": 1080 },
+     "selectors": { "window": ".modal", "title": ".modal h2", "button": ".modal .btn-primary", "empty": ".empty-state" } }
+   ```
+   The response contains only the differences: `button.radius: 8px → 6px`, `title.font: 700 20px/28px Inter → 600 20px/28px Inter`.
+   `identical` — done.
+3. The site and the stand use different classes — give a pair of selectors: `{"title": [".info", ".hlf-titlerow"]}`.
+4. To check by eye — `shot: {"select": ".modal"}` in the same call: a PNG of both.
+
+## 10. Move a block from the site into a stand one-to-one
+
+1. `outline` — find the block, its `@N` or a selector.
+2. `extract`:
+   `{ "tab": 12, "select": ".signup-modal", "name": "signup", "viewport": { "width": 1920 }, "out": "/path/stand/parts" }`
+   → `extract-signup.html` (open it — the block looks as on the site) and `extract-signup.css`.
+3. Paste the HTML and CSS into the stand; replace the `.mg-extract` wrapper with your own container, keeping its rules
+   (inherited font, variables). Keep the ancestor shells (`display: contents`) or rename the
+   classes in the CSS: the rules are written through them.
+4. Check: `compare` the site with the stand on the block's selectors — `identical`.
+5. Images and fonts in the CSS use the site's absolute URLs. For an offline stand, download them: `page` with
+   `assets: "files"`, then take the files from the `_files/` folder.
+
+## 11. Try our design on the live site
+
+How a new block fits real data — without rebuilding the stand.
+
+```json
+{ "tab": 12, "cssFile": "/path/stand/new-modal.css", "shot": { "select": ".modal", "padding": 24 }, "before": true,
+  "viewport": { "width": 1920, "height": 1080 } }
+```
+
+`before.png` and `after.png` side by side, from the same frame — even if a feed or carousel scrolls by itself; after
+the shot the page is back as it was. If you need markup, not just styles — use `js` (insert a node); after the
+shot the page reloads, and "before" and "after" are then two separate shots.
+
+## 12. Sites that change by themselves
+
+- **Auto-rotating feeds rewrite the URL.** A highlights feed that scrolls by itself changes the address to the current clip; carousels in
+  panels rotate by themselves. Address the tab only by `tabId`. Right after navigating to a section — `{"idle": 800}` and an `expect` for the
+  state you need: without them you capture whatever the carousel showed at that second (this is how a first click once opened
+  a Telegram window instead of the intended one).
+- Steps for a section:
+  ```json
+  [{ "click": { "text": "My highlights", "within": "main" } }, { "idle": 800 },
+   { "expect": { "selector": "[class*=highlight]" } }]
+  ```
+- Batches — pause 20–30 s between shots: six shots in a row already got 429s on `logo192.png`.
+- `assets: "files"` for heavy pages — otherwise the dump is 15 MB.
+- Guest and logged-in views differ (promo above the table, your own "me" row) — for a post or a prototype you often
+  need the guest view: `"guest": true`.
+- Width 1920: in a narrow window the sidebar disappears.
+- Builds: production `https://example.com`, a dev build `https://dev.example.com` (may return 502), a staging build
+  behind Cloudflare Access (the person logs in). Hashed class names from styled-components (`sc-…`) differ between builds and
+  deploys — select by text, role and `@N`, not by `sc-…`.
+
+## 13. Walk through a fresh build: all states, hovers, hidden things
+
+A task like "here is my prototype, here is the site with a fresh build — click through everything, find bugs and new things".
+
+1. `open` the build — the response already lists points of interest: what expands on hover, where there is a pointer cursor without
+   a button, tooltips, disclosures.
+2. `probe` with `click: true, shots: true` — Mokt hovers and clicks safe disclosures by itself, records what
+   appeared, with a PNG of each state.
+3. The same on the prototype (`open` → `probe`). The difference between the two maps is new or missing functionality.
+4. Where the same thing looks different — `compare` by selectors (if the site and the prototype use their own —
+   `{"name": ["site selector", "prototype selector"]}`).
+5. Report: new, missing, mismatches — with links to the PNGs.
