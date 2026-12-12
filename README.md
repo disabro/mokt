@@ -60,7 +60,7 @@ the author takes no responsibility for how it is used (see [LICENSE](LICENSE)).
 ## Privacy and license
 
 Mokt sends nothing to anyone's servers: no analytics, no telemetry — [PRIVACY.md](PRIVACY.md).
-Free for you and your team, including commercial and client work. Building Mokt into a product or
+Mokt is source-available: the code is public, but it is not open source. Free for you and your team, including commercial and client work. Building Mokt into a product or
 service for others, or redistributing it, needs a commercial licence — write to
 denism@kakao.com. Details — [LICENSE](LICENSE).
 Questions and bugs — [Issues](https://github.com/disabro/mokt/issues).

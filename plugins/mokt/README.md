@@ -84,5 +84,5 @@ the author takes no responsibility for how it is used (see [LICENSE](LICENSE)).
 
 ## License
 
-Free for you and your team, including commercial and client work. Building Mokt into a product or service for
+Mokt is source-available: the code is public, but it is not open source. Free for you and your team, including commercial and client work. Building Mokt into a product or service for
 others, or redistributing it, needs a commercial licence — denism@kakao.com. Details — [LICENSE](LICENSE).
