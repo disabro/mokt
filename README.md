@@ -37,6 +37,19 @@ computer — [plugins/mokt](plugins/mokt).
 Only the skill (for claude.ai or Claude Desktop): download `mokt-skill-<version>.zip` from
 [Releases](https://github.com/disabro/mokt/releases/latest) and upload it in Settings → Capabilities → Skills.
 
+## MCP server
+
+Under the plugin is an MCP (Model Context Protocol) server: `mokt-mcp` on npm, `io.github.disabro/mokt` in the
+official MCP Registry. It runs locally over stdio, so any MCP client can use it, not only Claude:
+
+```json
+{ "mcpServers": { "mokt": { "command": "npx", "args": ["-y", "mokt-mcp"] } } }
+```
+
+Tools: `tabs`, `open`, `outline`, `page`, `shot`, `duo`, `spec`, `compare`, `extract`, `probe`, `hotspots`, `act`,
+`eval`, `freeze`, `try`, `run`, `scan`, `restart`, `close`. The server code is
+[plugins/mokt/tools/mokt-mcp.js](plugins/mokt/tools/mokt-mcp.js).
+
 ## Responsible use
 
 Mokt is built for designers and developers working on their own products: moving a design between Figma and
