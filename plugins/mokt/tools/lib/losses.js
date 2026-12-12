@@ -1,42 +1,29 @@
-// Сборщик потерь: что не перенеслось из живой страницы в стенд и почему. Функции выполняются на странице
-// (mokt-mcp шлёт их исходником), каждая самодостаточна.
 //
-// pageLossTag(o) — до снимка (после прокрутки reveal): метит до o.max заметных видимых элементов по всей высоте
-// страницы — поровну с каждого экрана, а не только первые: иначе заголовки ниже, застывшие в стенде с opacity 0,
-// сверка не видела (отзыв 10.12.2026, claude.com/product/claude-code). Метит атрибутом data-mg-l="N" (метка попадает
-// в стенд вместе с DOM — по ней элемент находится там без угадывания путей) и запоминает их вид: размер, шрифт,
-// цвета, фон и картинку фона, рамку, скругление, прозрачность, у <img> — загрузилась ли, у ::before/::after —
-// content и фон. o.hide — селекторы шагов hide: их в стенде не будет, не метим.
-// pageLossCheck(spec) — в стенде: те же элементы по меткам, расхождения с вероятной причиной.
 function pageLossTag(o) {
   o = o || {}
   const MAX = o.max || 300
   for (const x of document.querySelectorAll('[data-mg-l]')) x.removeAttribute('data-mg-l')
   const hidden = o.hide && o.hide.length ? o.hide.join(',') : null
   const vis = (e, r, cs) => r.width >= 4 && r.height >= 4 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.01
-  // видимость с учётом предков: прозрачный родитель прячет и текст внутри, хотя у самого текста opacity 1
   const eop = (e) => { let v = 1; for (let n = e; n && n.nodeType === 1; n = n.parentElement) v *= +getComputedStyle(n).opacity; return Math.round(v * 100) / 100 }
   const pseudo = (e, w) => { const p = getComputedStyle(e, w); return p.content && p.content !== 'none' && p.content !== 'normal' ? { content: p.content.slice(0, 40), bg: p.backgroundColor, bgImage: p.backgroundImage !== 'none' } : null }
   const cands = []
   for (const e of document.body.querySelectorAll('*')) {
     if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|LINK|META|BR|WBR|svg|path|g|use|CANVAS)$/.test(e.tagName)) continue
-    if (hidden) { try { if (e.closest(hidden)) continue } catch (_e) { /* кривой селектор */ } }
+    if (hidden) { try { if (e.closest(hidden)) continue } catch (_e) {  } }
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e)
     if (!vis(e, r, cs)) continue
     const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
     const bgImg = cs.backgroundImage !== 'none'
     const b = pseudo(e, '::before'), a = pseudo(e, '::after')
-    // что важнее проверить: картинки, фоны-картинки, псевдоэлементы, текст, крупные блоки
     const score = (e.tagName === 'IMG' ? 50 : 0) + (bgImg ? 40 : 0) + (b || a ? 35 : 0) + (own ? 20 : 0) + Math.min(30, Math.sqrt(r.width * r.height) / 20)
     cands.push({ e, r, cs, own, bgImg, b, a, score, band: Math.max(0, Math.floor((r.top + scrollY) / innerHeight)) })
   }
-  // поровну с каждого экрана: в каждой полосе высотой с окно — лучшие по score, по кругу, пока не наберём MAX
   const bands = new Map()
   for (const c of cands.sort((x, y) => y.score - x.score)) { if (!bands.has(c.band)) bands.set(c.band, []); bands.get(c.band).push(c) }
   const picked = [], lists = [...bands.keys()].sort((x, y) => x - y).map((b) => bands.get(b))
   for (let i = 0; picked.length < MAX && lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length && picked.length < MAX) picked.push(l[i])
   const spec = {}
-  // холсты — всегда: 3D-сцена, график, игра. В стенде холст становится картинкой, и у WebGL она бывает пустой
   let k = 0
   for (const e of document.body.querySelectorAll('canvas')) {
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e)
@@ -69,13 +56,10 @@ function pageLossTag(o) {
 async function pageLossCheck(o) {
   const spec = o.spec || {}, issues = []
   if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))])
-  // ленивые картинки ниже окна стенд сам не грузит — на живой они уже загрузились прокруткой. Грузим все сразу
   for (const i of document.images) if (i.loading === 'lazy') i.loading = 'eager'
   const imgs = [...document.images].filter((i) => !i.complete)
   await Promise.race([Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r }))), new Promise((r) => setTimeout(r, 4000))])
   const near = (a, b, d) => Math.abs(a - b) <= d
-  // полоса прокрутки: у живой страницы и стенда она может быть разной ширины (15 px) — на эту разницу
-  // элементы во всю ширину и уже, и шире, это не потеря
   const sb = o.cw ? Math.abs(document.documentElement.clientWidth - o.cw) : 0
   const add = (id, s, prop, live, stand, cause) => issues.push({ id, el: s.el, text: s.text, prop, live, stand, cause })
   const bgLoads = async (url) => new Promise((r) => { const im = new Image(); const t = setTimeout(() => r(false), 3000); im.onload = () => { clearTimeout(t); r(true) }; im.onerror = () => { clearTimeout(t); r(false) }; im.src = url })
@@ -89,7 +73,6 @@ async function pageLossCheck(o) {
       if (v < 0.05) { add(id, s, 'visibility', 'visible', 'opacity ' + Math.round(v * 100) / 100 + ' (with parents)', 'text is transparent in the stand — an appear-on-scroll animation (IntersectionObserver) did not run before the capture, or a parent froze mid-fade'); continue }
     }
     if (s.canvas) {
-      // холст в стенде — <img> с кадром. Пустой (все точки прозрачные) — сцена не сохранилась
       let filled = null
       try {
         const src = e.tagName === 'IMG' ? e : e.tagName === 'CANVAS' ? e : null
@@ -99,7 +82,7 @@ async function pageLossCheck(o) {
           const d = g.getImageData(0, 0, 48, 48).data
           filled = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 8) filled++
         }
-      } catch (_e) { /* картинка с чужого домена — не прочитать */ }
+      } catch (_e) {  }
       if (filled === 0) add(id, s, 'canvas', 'scene', 'empty', 'canvas is empty in the stand — WebGL without preserveDrawingBuffer, or the scene had not drawn yet')
       continue
     }
@@ -125,12 +108,10 @@ async function pageLossCheck(o) {
     }
     if (!near(r.width, s.w, Math.max(3, s.w * 0.03) + sb) || !near(r.height, s.h, Math.max(3, s.h * 0.03))) add(id, s, 'size', s.w + '×' + s.h, Math.round(r.width) + '×' + Math.round(r.height), 'different size — font, image or window width')
   }
-  // причина → сколько; размер часто следствие другой причины — отдельно
   const byCause = {}
   for (const i of issues) { const k = i.cause.split(' — ')[0].split(' (')[0]; byCause[k] = (byCause[k] || 0) + 1 }
   const n = Object.keys(spec).length
   const out = { checked: n, issues, byCause, window: innerWidth + '×' + innerHeight }
-  // почти нечего сверять: живая страница в момент снимка была пустой или скрытой — тишина тут не значит «всё хорошо»
   if (o.total !== undefined ? o.total < 10 : n < 10) out.warning = 'checked ' + n + ' elements — almost nothing was visible on the live page (empty, hidden, still loading?): open the stand and look'
   return out
 }

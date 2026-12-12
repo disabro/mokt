@@ -1,26 +1,15 @@
-// СГЕНЕРИРОВАНО tools/build-extension.js из ui.html — не править руками
 // window.__irSnapshot(el) → { text, files, warnings, nodes }; window.__irZip(files) → Blob
 (() => {
-  // ── HTML → дамп. Рендер в скрытом iframe — это настоящий браузер: getComputedStyle и
-  // getBoundingClientRect дают то, что видит пользователь, а не то, что написано в CSS.
   const WEIGHTS = { 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black' }
   const INLINE = new Set(['B', 'I', 'STRONG', 'EM', 'SPAN', 'A', 'BR', 'U', 'S', 'SMALL', 'SUP', 'SUB', 'CODE', 'LABEL'])
   const r2 = (v) => Math.round(v * 100) / 100
-  // расширение браузера подставляет сюда загрузчик картинок через фоновый скрипт: чужой домен
-  // портит canvas (CORS), а фону с host_permissions CORS не мешает. В плагине — null
   let IR_FETCH = null
-  // В окне плагина картинки с домена проекта качаем fetch'ем (CORS на сервере обязателен):
-  // canvas с картинкой из iframe чужого домена браузер не отдаёт
-  // Анимированная GIF в Figma — первым кадром, а он бывает пустым: конфетти flittis — 175 видимых
-  // пикселей в кадре 0 и 24 000 к кадру 30. Запекаем самый заполненный кадр (по непрозрачным
-  // пикселям на уменьшенной копии). Нет ImageDecoder или кадр один — null, дальше как было
   async function gifBestFrame(bytes) {
     if (typeof ImageDecoder === 'undefined' || !(bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46)) return null
     let dec = null
     try {
       dec = new ImageDecoder({ data: bytes, type: 'image/gif' })
       await dec.tracks.ready
-      // число кадров GIF известно только после полного разбора
       await dec.completed
       const n = (dec.tracks.selectedTrack && dec.tracks.selectedTrack.frameCount) || 1
       if (n <= 1) return null
@@ -49,7 +38,7 @@
     if (baked) return baked
     let src
     try { src = await createImageBitmap(blob) } catch (_e) {
-      const img = new Image(); img.src = URL.createObjectURL(blob); await img.decode(); src = img   // SVG картинкой
+      const img = new Image(); img.src = URL.createObjectURL(blob); await img.decode(); src = img
     }
     const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height
     const c = document.createElement('canvas'); c.width = Math.max(1, W); c.height = Math.max(1, H)
@@ -57,7 +46,7 @@
     const png = await new Promise((res) => c.toBlob(res, 'image/png'))
     return png ? new Uint8Array(await png.arrayBuffer()) : null
   }
-  if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id) IR_FETCH = fetchAsPng   // в расширении своя загрузка
+  if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id) IR_FETCH = fetchAsPng
   const px = (v) => r2(parseFloat(v) || 0)
   function cssColor(str) {
     const hx = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec((str || '').trim())
@@ -74,24 +63,15 @@
 
   async function htmlToDump(html, width, base) {
     let doc = /<html[\s>]/i.test(html) ? html : '<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0}</style></head><body>' + html + '</body></html>'
-    // ширина окна рендера — из страницы, если она её знает: <meta name="figma-width" content="390">.
-    // Медиазапросы и vw зависят от ширины, а ссылок через пробел может быть несколько — у каждой своя
-    // (телефон 390 и десктоп 1440 за один заход). Поле «ширина» — для страниц без метки
     const fwTag = /<meta\b[^>]*\bname\s*=\s*["']?figma-width\b[^>]*>/i.exec(doc)
     const fwVal = fwTag && /\bcontent\s*=\s*["']?\s*(\d{2,5})/i.exec(fwTag[0])
     if (fwVal && +fwVal[1] >= 200 && +fwVal[1] <= 8000) width = +fwVal[1]
-    // адрес страницы на сервере — из неё самой: <meta name="figma-base" content="https://…/стенд/figma.html">. Брошенный файл,
-    // не связавшийся со ссылкой (имя «figma (1).html», в поле старая ссылка), иначе собирался без
-    // адреса: все картинки — заглушки (flittis-registration, 06.10.2026)
     if (!base) {
       const fbTag = /<meta\b[^>]*\bname\s*=\s*["']?figma-base\b[^>]*>/i.exec(doc)
       const fbVal = fbTag && /\bcontent\s*=\s*["']([^"']+)["']/i.exec(fbTag[0])
       if (fbVal && /^https?:\/\//i.test(fbVal[1])) base = fbVal[1]
     }
-    // своя CSP страницы-архива (бывает img-src 'self' data:, base-uri 'none') рассчитана на другой
-    // адрес: в окне плагина она отрежет картинки и <base> — снимаем, рендер всё равно без скриптов
     if (base) doc = doc.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '')
-    // страница с сервера: относительные адреса стилей и картинок — от её адреса
     if (base) doc = /<head[^>]*>/i.test(doc) ? doc.replace(/<head[^>]*>/i, (h) => h + '<base href="' + base.replace(/"/g, '&quot;') + '">') : '<base href="' + base.replace(/"/g, '&quot;') + '">' + doc
     const fr = document.createElement('iframe')
     fr.setAttribute('sandbox', 'allow-same-origin')
@@ -103,7 +83,6 @@
     try {
       const d = fr.contentDocument, roots = [...d.querySelectorAll('[data-figma-root]')]
       if (!roots.length) { const one = await snapshot(d, fr.contentWindow); one.problems = problems; return one }
-      // несколько размеченных блоков — дамп на каждый; имена файлов с префиксом, чтобы не пересеклись
       const all = []
       for (let i = 0; i < roots.length; i++) {
         const r = await snapshot(d, fr.contentWindow, roots[i], roots.length > 1 ? 'b' + (i + 1) + '-' : '')
@@ -114,7 +93,6 @@
       return { multi: all, problems }
     } finally { fr.remove() }
   }
-  // шрифты и картинки с сервера грузятся дольше локальных — ждём, но не дольше 10 с
   async function settleFrame(d) {
     const imgs = [...d.images].filter((i) => !i.complete)
     for (const i of imgs) i.loading = 'eager'
@@ -125,11 +103,6 @@
     const rescued = await rescueStyles(d)
     return rescued.concat(await loadProblems(d))
   }
-  // Листы стилей страницы с сервера — всегда текстом. postmatch, 09.10.2026: дамп в Times Italic и
-  // кадр 4000 px, хотя <base> стоял. Применился ли <link> с другого адреса, изнутри не узнать
-  // (правила чужого листа не читаются), а причин не примениться несколько: ответ не text/css
-  // (Chrome такой лист отбрасывает), CSP окна плагина. Качаем сами и ставим <style> на место <link>,
-  // адреса внутри — от адреса листа. Не скачался — <link> остаётся, причина — в замечаниях
   async function rescueStyles(d) {
     const notes = []
     let changed = false
@@ -148,7 +121,6 @@
         changed = true
         if (!/text\/css/i.test(type)) notes.push('styles ' + href + ': the server sends them as “' + type + '”, which the browser does not apply — the plugin inlined them itself; fix the type on the server (text/css)')
       } catch (e) {
-        // fetch упёрся в CORS или CSP окна — <link> мог и примениться, оставляем; без CORS у CSS проверить нельзя
         l.setAttribute('data-figma-rescued', '')
         let ok = false
         try { ok = !!(l.sheet && l.sheet.cssRules.length) } catch (_e) { ok = null }
@@ -161,14 +133,9 @@
     }
     return notes
   }
-  // Что не загрузилось — по хостам. CSP окна плагина режет всё, чего нет в manifest
-  // (стили, шрифты, картинки), а шрифтам и fetch ещё нужен CORS. Без стилей и шрифтов
-  // размеры снимутся с запасных шрифтов — такую сборку лучше не делать вслепую
   async function loadProblems(d) {
     const bad = new Map()
     const add = (url, what) => { let h; try { h = new URL(url, d.baseURI).origin } catch (_e) { return } const e = bad.get(h) || { n: 0, what: new Set() }; e.n++; e.what.add(what); bad.set(h, e) }
-    // у упавшего стиля Chrome всё равно отдаёт объект sheet — проверяем запросом: он упирается
-    // в те же CSP и CORS, что и страница, и при ответе даёт код сервера
     for (const l of [...d.querySelectorAll('link[rel~="stylesheet"][href]:not([data-figma-rescued])')].slice(0, 20)) {
       try { const r = await fetch(l.href, { cache: 'force-cache' }); if (!r.ok) add(l.href, 'styles (HTTP ' + r.status + ')') }
       catch (_e) { add(l.href, 'styles') }
@@ -183,7 +150,6 @@
     })
   }
 
-  // pick — корень, выбранный пользователем (расширение); без него — единственный ребёнок body
   async function snapshot(d, w, pick, prefix) {
     const pre = prefix || ''
     const files = {}, warnings = [], ids = []
@@ -196,8 +162,6 @@
     const nameOf = (el) => el.getAttribute('data-figma-name') || el.id || (el.classList && el.classList[0]) || el.tagName.toLowerCase()
     const isTexty = (el) => {
       if (!el.childNodes.length || pseudoModels.has(el)) return false
-      // у flex и grid дети — отдельные блоки раскладки, а не куски одной строки
-      // («Уровень 19» слева и «478 000 XP» справа в space-between слипались в одну)
       const disp = w.getComputedStyle(el).display
       if (/flex|grid/.test(disp) && el.children.length) return false
       let text = false
@@ -206,16 +170,12 @@
         else if (c.nodeType === 1) {
           if (!INLINE.has(c.tagName) || c.children.length) return false
           if (c.textContent.trim()) { text = true; continue }
-          // строчный элемент без текста, но со своим размером — иконка (<i class="mp-ico">), а не
-          // курсив: такой блок не текст, иначе иконка выпадает
           const rr = c.getBoundingClientRect()
           if (rr.width > 0 && rr.height > 0 && c.tagName !== 'BR') return false
         }
       }
       return text
     }
-    // Части текста разного вида («Подписчик с » серым + дата светлой): текст и диапазоны [начало,
-    // конец) с отличиями от основы. Основа — самый длинный кусок. Пробелы схлопываются как в браузере
     const textRuns = (el, cs0) => {
       const segs = []
       for (const c of el.childNodes) {
@@ -256,8 +216,6 @@
       return fam + ' ' + style + ' ' + px(cs.fontSize) + 'px/' + lh
     }
 
-    // Картинка, вшитая в страницу (data:), — байтами прямо из адреса, без отрисовки: политика
-    // безопасности окна Figma может не дать ей загрузиться, а JPEG так и останется JPEG
     function dataUriBytes(u) {
       const m = /^data:([^;,]*)((?:;[^;,]*)*),([\s\S]*)$/.exec(u)
       if (!m) return null
@@ -276,15 +234,13 @@
         if (baked) { files[name + '.png'] = { bytes: baked }; return true }
         if (b && b.length) { files[name + '.' + RASTER_EXT[dm[1].toLowerCase()]] = { bytes: b }; return true }
       }
-      // GIF по адресу — сразу качаем и запекаем кадр: canvas нарисовал бы тот кадр, что идёт сейчас
       if (IR_FETCH && /\.gif(?:[?#]|$)/i.test(src)) {
-        try { const bytes = await IR_FETCH(src); if (bytes) { files[name + '.png'] = { bytes }; return true } } catch (_e) { /* ниже — обычный путь */ }
+        try { const bytes = await IR_FETCH(src); if (bytes) { files[name + '.png'] = { bytes }; return true } } catch (_e) {  }
       }
       try {
-        // не загрузилась — не рисуем пустой холст 1×1, а идём качать или в замечания
         if (!img.naturalWidth) throw new Error('image did not load')
         const c = document.createElement('canvas')
-        const k = Math.min(1, 4096 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1))   // лимит createImage — 4096
+        const k = Math.min(1, 4096 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1))
         c.width = Math.max(1, Math.round((img.naturalWidth || 1) * k)); c.height = Math.max(1, Math.round((img.naturalHeight || 1) * k))
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height)
         const blob = await new Promise((res) => c.toBlob(res, 'image/png'))
@@ -298,8 +254,6 @@
         warnings.push('image ' + src.slice(0, 60) + ' could not be read (external address or CORS) — placeholder'); return false
       }
     }
-    // SVG, раскрашенный из CSS (fill: currentColor, классы), вне страницы теряет цвет:
-    // вычисленные fill/stroke переносим в атрибуты копии
     const PAINTED = new Set(['path', 'circle', 'rect', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'use'])
     const SVG_DEFAULT = { stroke: 'none', 'stroke-width': '1', 'fill-opacity': '1', 'stroke-opacity': '1', opacity: '1', 'fill-rule': 'nonzero', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter' }
     function svgWithPaint(el) {
@@ -314,7 +268,6 @@
           dst[i].setAttribute(k, v)
         }
       }
-      // currentColor на корне и группах (fill="none" stroke="currentColor") — тоже цветом элемента
       for (let i = 0; i < src.length; i++) for (const k of ['fill', 'stroke', 'color']) {
         if (/^currentcolor$/i.test(dst[i].getAttribute(k) || '')) dst[i].setAttribute(k, w.getComputedStyle(src[i]).color)
       }
@@ -326,31 +279,22 @@
       return copy.outerHTML
     }
 
-    // SVG из data-URI или по адресу — текстом (для маски-иконки и <img src="….svg">)
     async function svgText(u) {
       try {
         if (/^data:image\/svg\+xml/i.test(u)) {
           const i = u.indexOf(','), meta = u.slice(0, i), body = u.slice(i + 1)
           if (/;base64/i.test(meta)) return decodeURIComponent(escape(atob(body.replace(/\s+/g, ''))))
-          // «100%» в незакодированном SVG ломает decodeURIComponent — одиночный % экранируем
           try { return decodeURIComponent(body) } catch (_e) { return decodeURIComponent(body.replace(/%(?![0-9a-f]{2})/gi, '%25')) }
         }
         if (/\.svg(?:[?#]|$)/i.test(u)) { const r = await fetch(u); if (r.ok) return await r.text() }
-      } catch (_e) { /* ниже — null */ }
+      } catch (_e) {  }
       return null
     }
-    // адрес из url(…) вычисленного стиля целиком: data:-SVG внутри несёт кавычки и скобки
-    // (fill='rgb(…)'), прежний разбор обрывался на первой — маска не читалась, иконка шла цветным квадратом
     function cssUrl(v) {
       const m = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)\s]*))\s*\)/.exec(v || '')
       if (!m) return null
       return (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]).replace(/\\(.)/g, '$1')
     }
-    // иконка = цветной блок, обрезанный CSS-маской по SVG: в Figma — сам SVG, перекрашенный в цвет блока.
-    // Внутренние <mask>, <clipPath> и градиенты не трогаем — там важна яркость, а не цвет
-    // currentColor в SVG-файле (<img src="….svg">, файл архива): импорт Figma делает из него «нет
-    // заливки / обводки» — иконка невидима (K/D у profile-page). Подставляем цвет, который у элемента
-    // прозрачность цвета из getComputedStyle: rgb() — 1, rgba(…, a) — a, transparent — 0
     function alphaOf(c) {
       if (!c || c === 'transparent') return 0
       const m = /rgba\([^)]*,\s*([\d.]+)\s*\)$/.exec(c) || /\/\s*([\d.]+)\s*\)$/.exec(c)
@@ -369,8 +313,6 @@
       const a = m[4] === undefined ? 1 : (m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]))
       const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), svg = doc.documentElement
       if (!svg || svg.nodeName.toLowerCase() !== 'svg') return text
-      // fill у корня — только если он не «none»: иначе контурная иконка (кружок обводкой)
-      // заливалась целиком и превращалась в сплошную точку
       const rootFill = svg.getAttribute('fill')
       if (rootFill !== 'none') svg.setAttribute('fill', hex)
       const rootStroke = svg.getAttribute('stroke')
@@ -387,14 +329,12 @@
       }
       return new XMLSerializer().serializeToString(svg)
     }
-    // Отражение из CSS (scaleX(-1), scaleY(-1)): у SVG запекаем в сам файл — Figma получит уже
-    // отражённый рисунок. Поворот берёт rotation; здесь только чистые отражения
     function flipOf(cs) {
       const m = /matrix\(([-\d.e]+),\s*([-\d.e]+),\s*([-\d.e]+),\s*([-\d.e]+)/.exec(cs.transform || '')
       if (!m) return null
       const a = +m[1], b = +m[2], c = +m[3], dd = +m[4]
       if (Math.abs(b) > 1e-3 || Math.abs(c) > 1e-3) return null
-      if (a < 0 && dd < 0) return null   // rotate(180deg): поворот, а не отражение — ляжет rotation
+      if (a < 0 && dd < 0) return null
       return a < 0 || dd < 0 ? { x: a < 0, y: dd < 0 } : null
     }
     function flipSvg(text, f) {
@@ -410,16 +350,11 @@
       svg.appendChild(g)
       return new XMLSerializer().serializeToString(svg)
     }
-    // архиваторы страниц кладут в src прозрачную SVG-заглушку, а настоящую картинку — фоном того же <img>
-    // (background-image: var(--sf-img-N)). Видно фон — его и берём
     function isPlaceholderSvg(text) {
       return text.length < 400 && !/<(path|circle|ellipse|polygon|polyline|line|image|text|use)\b/i.test(text.replace(/<rect[^>]*fill-opacity=["']?0["']?[^>]*>/gi, ''))
         && !/<rect(?![^>]*fill-opacity=["']?0)/i.test(text)
     }
 
-    // Отпечаток геометрии SVG: контуры, фигуры и viewBox, без форматирования и цветов. Одинаков у
-    // файла архива и у той же картинки, вшитой в карточку, — по нему иконка карточки становится
-    // инстансом компонента из архива
     function svgKey(text) {
       try {
         const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), svg = doc.documentElement
@@ -437,10 +372,6 @@
       } catch (_e) { return null }
     }
 
-    // CSS-градиент фона → заливка Figma «GRADIENT_LINEAR 90° · #a (0%) > #b (100%)»; не разобран — null
-    // Фон из нескольких слоёв («linear-gradient(…), none», градиент поверх картинки) — берём первый
-    // слой-градиент целиком, по скобкам. Раньше разбор ждал градиент в конце строки и такие фоны
-    // молча терял (вуаль закрытого хайлайта на profile-page)
     function gradSpec(bgi) {
       const at = (bgi || '').search(/(linear|radial)-gradient\(/)
       if (at < 0) return null
@@ -449,7 +380,6 @@
       if (end < 0) return null
       const gm = /^(linear|radial)-gradient\(([^]*)\)$/.exec(bgi.slice(at, end + 1))
       if (!gm) return null
-      // CSS: угол от «вверх» по часовой; у Figma угла нет, есть матрица — её считает плагин при сборке
       const TO_DEG = { 'to top': 0, 'to right': 90, 'to bottom': 180, 'to left': 270, 'to top right': 45, 'to bottom right': 135, 'to bottom left': 225, 'to top left': 315 }
       let body = gm[2], angle = 180
       const head = body.split(',')[0].trim()
@@ -459,7 +389,6 @@
       else if (/^(circle|ellipse|closest|farthest|at )/.test(head)) { body = body.slice(body.indexOf(',') + 1) }
       const raw = [...body.matchAll(/(rgba?\([^)]*\)|#[0-9a-f]{3,8})\s*(-?[\d.]+%)?/gi)]
       const stops = raw.map((sm, i) => {
-        // cssColor отбрасывает полностью прозрачный цвет; стоп «в прозрачность» нужен градиенту
         let c = cssColor(sm[1])
         if (!c) { const z = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(sm[1]); if (!z) return null; c = '#' + [z[1], z[2], z[3]].map((v) => (+v).toString(16).padStart(2, '0')).join('') + ' @ 0%' }
         const hex = c.split(' ')[0]
@@ -470,7 +399,6 @@
       return stops.length >= 2 ? (gm[1] === 'radial' ? 'GRADIENT_RADIAL' : 'GRADIENT_LINEAR ' + r2(angle) + '°') + ' · ' + stops.join(' > ') : null
     }
 
-    // text-shadow: первая тень — DROP_SHADOW слоя текста (в Figma тень текста рисуется по глифам)
     function textShadow(cs) {
       const v = cs.textShadow
       if (!v || v === 'none') return null
@@ -482,12 +410,6 @@
       return 'DROP_SHADOW r=' + px(nums[2] || 0) + ' offset=(' + px(nums[0] || 0) + ',' + px(nums[1] || 0) + ') spread=0 color=' + hex + '@' + op + '%'
     }
 
-    // data-figma-component="Имя": узел станет компонентом (строка asComponent в дампе). Обёртка над
-    // разбором: у walk много выходов, метка нужна у всех
-    // ---- CSS grid → сетка Figma (layoutMode GRID; поведение проверено агентом Figma 05.10.2026)
-    // Дорожки: вычисленные px — точный снимок; fr из авторского CSS — FLEX, если Figma поделит
-    // свободное место так же, как браузер (иначе minmax/auto всё перекроили — тогда px).
-    // auto/min-content — пока px: HUG Figma и auto CSS считают по-разному (у auto растягиваются дети)
     const pxList = (v) => String(v || '').replace(/\[[^\]]*\]/g, ' ').trim().split(/\s+/).filter((t) => /px$/.test(t)).map(parseFloat)
     function authoredValue(el, prop) {
       const own = el.style && el.style.getPropertyValue(prop); if (own) return own
@@ -498,7 +420,7 @@
           else if (ru.cssRules && (!ru.media || w.matchMedia(ru.media.mediaText).matches)) visit(ru.cssRules)
         }
       }
-      for (const sh of d.styleSheets) { try { visit(sh.cssRules) } catch (_e) { /* чужой домен */ } }
+      for (const sh of d.styleSheets) { try { visit(sh.cssRules) } catch (_e) {  } }
       return best
     }
     function trackKinds(text) {
@@ -519,7 +441,6 @@
       }
       return out
     }
-    // одна ось: px из браузера + виды из CSS → «200 1fr 1fr»; FLEX проверяется пересчётом Figma
     function gridAxis(el, cs, prop, autoProp, sizes, content, gap, name, axis) {
       let kinds = trackKinds(authoredValue(el, prop))
       if (kinds && kinds.length > sizes.length) kinds = null
@@ -534,8 +455,6 @@
       }
       return kinds.map((k, i) => k.type === 'FLEX' ? r2(k.value) + 'fr' : String(r2(sizes[i])))
     }
-    // ячейка ребёнка по геометрии: начало — дорожка, где лежит левый/верхний край; span — из CSS
-    // («span 2» или номера линий), иначе по правому/нижнему краю. Растянут на область — FILL
     function gridCell(el, rect, g) {
       const ccs = w.getComputedStyle(el)
       const axis = (lo, hi, starts, sizes, gap, endProp, startProp) => {
@@ -557,12 +476,9 @@
       return { row: r.i, col: c.i, rs: r.span, cs: c.span, h: c.al, v: r.al }
     }
 
-    // Прямоугольник Range — высота букв (у Roboto 11px это 13), а слой текста в Figma — строки по
-    // line-height (24). Без поправки текст в кнопке высотой 24 съезжал на 6 px вниз
     function lineBox(tr, cs) {
       const L = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2
       if (!L) return { top: tr.top, h: Math.round(tr.height) }
-      // n строк: (n−1)·L + высота букв; line-height меньше букв — оставляем как есть
       const n = Math.max(1, Math.round(tr.height / L + 0.4)), h = n * L
       if (h < tr.height) return { top: tr.top, h: Math.round(tr.height) }
       return { top: tr.top - (h - tr.height) / 2, h: Math.round(h) }
@@ -572,18 +488,13 @@
       if (m) {
         const ecs = w.getComputedStyle(el)
         const pos = ecs.position
-        // вне потока — в auto-layout absolute в любой ветке (раньше только у фреймов: <img> слоя
-        // --layer вставал в раскладку и сдвигал соседей)
         if ((pos === 'absolute' || pos === 'fixed') && parentFlex && !m.props.some((p) => p[0] === 'absolute')) {
           if (!m.props.some((p) => p[0] === 'position')) { const er = el.getBoundingClientRect(); m.props.push(['position', '(' + Math.round(er.left - parentRect.left) + ', ' + Math.round(er.top - parentRect.top) + ')']) }
           m.props.push(['absolute', 'true'])
         }
-        // поворот у иконок и картинок (их ветки выходят раньше общего): связь с компонентом по рисунку
-        // остаётся, поворот ложится на инстанс
         const tm = /matrix\(([-\d.e]+),\s*([-\d.e]+)/.exec(ecs.transform)
         const deg = tm ? r2(Math.atan2(+tm[2], +tm[1]) * 180 / Math.PI) : 0
         if (Math.abs(deg) >= 0.5 && !flipOf(ecs) && !m.props.some((p) => p[0] === 'rotation')) m.props.push(['rotation', r2(-deg) + '°'])
-        // Figma ставит x, y повёрнутого слоя в его повёрнутый левый верхний угол, а не в угол бокса
         const ri = m.props.findIndex((p) => p[0] === 'rotation'), pi = m.props.findIndex((p) => p[0] === 'position')
         if (ri >= 0 && pi >= 0) {
           const th = -parseFloat(m.props[ri][1]) * Math.PI / 180, er = el.getBoundingClientRect()
@@ -591,21 +502,18 @@
           const ox = cx + (-m.w / 2) * Math.cos(th) - (-m.h / 2) * Math.sin(th), oy = cy + (-m.w / 2) * Math.sin(th) + (-m.h / 2) * Math.cos(th)
           m.props[pi] = ['position', '(' + Math.round(ox) + ', ' + Math.round(oy) + ')']
         }
-        // filter: drop-shadow — та же тень, что box-shadow, только по форме содержимого
         for (const ds of (ecs.filter || '').matchAll(/drop-shadow\(\s*(rgba?\([^)]*\)|#[0-9a-f]{3,8})?\s*(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+([\d.]+)px)?\s*(rgba?\([^)]*\)|#[0-9a-f]{3,8})?\s*\)/gi)) {
           const sc = cssColor(ds[1] || ds[5] || ecs.color)
           if (!sc) continue
           const op = /@ (\d+)%/.exec(sc)
           m.props.push(['effect', 'DROP_SHADOW r=' + px(ds[4] || 0) + ' offset=(' + px(ds[2]) + ',' + px(ds[3]) + ') color=' + sc.split(' ')[0] + '@' + (op ? op[1] : '100') + '%'])
         }
-        // порядок слоёв по z-index: отрицательный — под потоком, позиционированный — над, больше — выше
         const zi = ecs.zIndex === 'auto' ? null : parseInt(ecs.zIndex)
         const positioned = pos !== 'static' || (parentFlex && zi !== null)
         m._z = !positioned ? 0 : zi === null || zi === 0 ? 0.5 : zi < 0 ? zi - 1e6 : 1 + zi
         m._zset = zi !== null && zi !== 0
         m._abs = m.props.some((p) => p[0] === 'absolute') || (!parentFlex && (pos === 'absolute' || pos === 'fixed'))
       }
-      // ребёнок сетки: ячейка, span, выравнивание; растянутый на область — FILL по этой оси
       if (m && parentFlex && parentFlex.grid && !m.props.some((p) => p[0] === 'absolute')) {
         const ecs = w.getComputedStyle(el)
         if (ecs.position !== 'absolute' && ecs.position !== 'fixed') {
@@ -614,7 +522,6 @@
           let clash = false
           for (let a = c.row; a < c.row + c.rs; a++) for (let b = c.col; b < c.col + c.cs; b++) { if (cells.has(a + ':' + b)) clash = true }
           if (clash) {
-            // две области в одной ячейке Figma запрещает — наложение остаётся абсолютным слоем
             warnings.push('“' + m.name + '”: cell ' + (c.row + 1) + '/' + (c.col + 1) + ' is already taken — placed on top as an absolute layer')
             const er = el.getBoundingClientRect()
             m.props = m.props.filter((p) => p[0] !== 'position')
@@ -625,7 +532,6 @@
             if (c.rs > 1) parts.push('rowspan ' + c.rs)
             if (c.cs > 1) parts.push('colspan ' + c.cs)
             const ah = c.h === 'FILL' ? 'AUTO' : c.h, av = c.v === 'FILL' ? 'AUTO' : c.v
-            // по растянутой оси — AUTO (размер задаёт FILL)
             if (ah !== 'AUTO' || av !== 'AUTO') parts.push('align ' + ah + '/' + av)
             m.props.push(['cell', parts.join(' · ')])
             const si = m.props.findIndex((p) => p[0] === 'sizing')
@@ -640,22 +546,16 @@
         const nm = el.getAttribute('data-figma-component'); if (nm) m.name = nm
         m.props.push(['asComponent', 'true'])
       }
-      // data-figma-instance-of="profile/mini-profile/action" + data-figma-variant="State=Default": элемент карточки
-      // собирается инстансом этого варианта набора; поддерево остаётся — из него правки подписи и иконки
       if (m && el.hasAttribute && el.hasAttribute('data-figma-instance-of')) {
         m.props.push(['instanceOf', el.getAttribute('data-figma-instance-of')])
         if (el.getAttribute('data-figma-variant')) m.props.push(['variant', el.getAttribute('data-figma-variant')])
       }
-      // data-figma-set="profile/badges/levels": набор вариантов; дети с data-figma-component="Level=19" — варианты
       if (m && el.hasAttribute && el.hasAttribute('data-figma-set')) {
         m.type = 'COMPONENT_SET'
         const nm = el.getAttribute('data-figma-set'); if (nm) m.name = nm
       }
       return m
     }
-    // CSS outline (кольцо подписки вокруг аватара: 2 px через зазор 2) — отдельным слоем рядом
-    // с элементом, а не внутри: аватар обрезает своё содержимое по кругу, кольцо внутри пропало бы.
-    // У обводки Figma нет отступа, поэтому слой больше элемента на ширину и отступ с каждой стороны
     function outlineRing(c, parentRect, parentFlex) {
       const cs = w.getComputedStyle(c)
       const ow = px(cs.outlineWidth), oo = px(cs.outlineOffset)
@@ -673,16 +573,12 @@
       return ring
     }
 
-    // модель ноды: { type, name, alias, w, h, props: [[k, v]], children }
     async function walkNode(el, parentRect, parentFlex) {
       const cs = w.getComputedStyle(el)
       if (cs.display === 'none' || ['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName)) return null
-      // служебное на странице проекта (переключатели состояний, дебаг) — не переносим
       if (el.hasAttribute('data-figma-skip')) return null
       let r = el.getBoundingClientRect()
       if (r.width === 0 && r.height === 0 && el.tagName !== 'BR') return null
-      // у повёрнутого элемента getBoundingClientRect — описанный прямоугольник; берём layout-бокс,
-      // а положение восстанавливаем от центра: центр AABB и центр бокса совпадают
       const tm0 = /matrix\(([-\d.e]+),\s*([-\d.e]+)/.exec(cs.transform)
       const rotated = tm0 && Math.abs(Math.atan2(+tm0[2], +tm0[1])) > 0.005
       const ow = el.offsetWidth || (el.tagName === 'svg' ? parseFloat(cs.width) : 0), oh = el.offsetHeight || (el.tagName === 'svg' ? parseFloat(cs.height) : 0)
@@ -690,24 +586,19 @@
         const cx = r.left + r.width / 2, cy = r.top + r.height / 2
         r = { left: cx - ow / 2, top: cy - oh / 2, width: ow, height: oh }
       }
-      // data-figma-node — id узла в этом файле; data-figma-key — ключ компонента или набора из
-      // библиотеки (Elements 2026): в IDS пишется «lib key …», сборщик импортирует по ключу
       const figmaKey = el.getAttribute('data-figma-key')
       const figmaId = el.getAttribute('data-figma-node') || (figmaKey ? 'lib key ' + figmaKey : null)
-      // data-figma-image="stripes.png": блок переносится картинкой — заготовленным файлом проекта
       const asImage = el.getAttribute('data-figma-image')
       if (asImage) {
         const m = { type: 'RECTANGLE', name: nameOf(el), alias: alias('html:' + el.tagName.toLowerCase() + '[data-figma-image]'), w: Math.round(r.width), h: Math.round(r.height), props: [], children: [] }
         const x = Math.round(r.left - parentRect.left), y = Math.round(r.top - parentRect.top)
         const absI = cs.position === 'absolute' || cs.position === 'fixed'
         if (!parentFlex || absI) m.props.push(['position', '(' + x + ', ' + y + ')'])
-        // слой поверх фона (--layer у figma-page.py) внутри auto-layout — вне потока, иначе сдвинет соседей
         if (absI && parentFlex) m.props.push(['absolute', 'true'])
         const uniq = pre + asImage.split('/').pop().replace(/\.[a-z0-9]+$/i, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 40)
         let ok = false, why = IR_FETCH ? 'empty response' : 'no loader'
         const full = new URL(asImage, d.baseURI).href
         try { const bytes = IR_FETCH && await IR_FETCH(full); if (bytes) { files[uniq + '.png'] = { bytes }; ok = true } } catch (e) { why = (e && e.message) || String(e) }
-        // <img data-figma-image> — у него своя загруженная картинка: берём её
         if (!ok && el.tagName === 'IMG' && el.naturalWidth) ok = await imageBytes(el, uniq)
         if (!ok) warnings.push('“' + m.name + '”: data-figma-image not downloaded — ' + full + ' (' + why + '); grey placeholder in Figma')
         m.props.push(['fill', 'IMAGE (scaleMode: FILL)' + (ok ? ' · asset ' + uniq : '')], ['sizing', 'FIXED × FIXED'])
@@ -721,11 +612,8 @@
       const abs = cs.position === 'absolute' || cs.position === 'fixed'
       if (!parentFlex || abs) P('position', '(' + x + ', ' + y + ')')
 
-      // отражённый блок с содержимым Figma не повторит (у SVG и картинок — свои ветки ниже)
       if (flipOf(cs) && el.children.length && el.tagName.toLowerCase() !== 'svg') warnings.push('“' + m.name + '”: block is flipped (scaleX/scaleY −1) — it arrives unflipped in Figma; flip the layer by hand or do the flip in SVG')
 
-      // CSS-маска: иконка без детей — вектором из SVG маски; маска на блоке с содержимым в Figma
-      // не переносится — замечание (figma-page.py --bake запекает такой блок картинкой)
       const maskImg = cs.maskImage && cs.maskImage !== 'none' ? cs.maskImage : (cs.webkitMaskImage && cs.webkitMaskImage !== 'none' ? cs.webkitMaskImage : '')
       if (maskImg && !el.hasAttribute('data-figma-image')) {
         const mu = cssUrl(maskImg)
@@ -734,7 +622,6 @@
           m.type = 'VECTOR'
           const name = pre + 'mask-' + (++svgN)
           files[name + '.svg'] = { text: flipSvg(recolorSvg(text, cs.backgroundColor), flipOf(cs)) }
-          // отражённую не связываем с компонентом: инстанс отражения не повторит
           const mk = !flipOf(cs) && svgKey(text)
           if (mk) { P('svgKey', mk); const tc = cssColor(cs.backgroundColor); if (tc) P('tint', tc.replace(/ ←raw$/, '')) }
           const paths = (text.match(/<path/g) || []).length
@@ -743,13 +630,10 @@
           if (cs.opacity !== '1') P('opacity', Math.round(parseFloat(cs.opacity) * 100) + '%')
           return m
         }
-        // иконка, маску которой не прочитали, приходит квадратом своего цвета — без замечания это
-        // выглядело заглушкой «#e54d4d @ 25%» (postmatch)
         if (!el.children.length) warnings.push('“' + m.name + '”: icon mask could not be read (' + (mu ? mu.slice(0, 60) : 'not url() but ' + maskImg.slice(0, 40)) + ') — arrives as a square filled with ' + (cssColor(cs.backgroundColor) || 'the background color') + '; use <img src="….svg"> or inline <svg>')
         else warnings.push('“' + m.name + '”: CSS mask on a block with content — lost in Figma; bake the block into an image (figma-page.py --bake)')
       }
 
-      // тип
       const tag = el.tagName
       if (tag === 'svg') {
         m.type = 'VECTOR'
@@ -757,9 +641,6 @@
         const painted = svgWithPaint(el)
         files[name + '.svg'] = { text: flipSvg(painted, flipOf(cs)) }
         const sk = !flipOf(cs) && svgKey(el.outerHTML); if (sk) P('svgKey', sk)
-        // иконка на currentColor станет инстансом компонента архива — цвет карточки передаём
-        // перекраской (tint), иначе инстанс возьмёт цвет файла. Только одноцветная: tint красит все
-        // сплошные цвета инстанса, у двухцветной он залил бы и второй
         if (sk && /currentcolor/i.test(el.outerHTML)) {
           const cols = new Set([...painted.matchAll(/\b(?:fill|stroke)="([^"]+)"/g)].map((x) => x[1].replace(/\s+/g, '')).filter((v) => !/^(none|transparent|url\()/i.test(v)))
           const tc = cols.size === 1 && cssColor(cs.color); if (tc) P('tint', tc.replace(/ ←raw$/, ''))
@@ -772,8 +653,6 @@
       if (tag === 'IMG') {
         const srcAttr = el.getAttribute('src') || ''
         const full = el.currentSrc || el.src || ''
-        // <img> с SVG — вектором: значок останется резким в любом масштабе. Свои id градиентов у каждого
-        // файла не мешают — Figma импортирует каждый SVG отдельно
         let bgUrl = null
         if (/^data:image\/svg\+xml/i.test(full) || /\.svg(?:[?#]|$)/i.test(full)) {
           const text = await svgText(full)
@@ -795,7 +674,6 @@
         m.type = 'RECTANGLE'
         const name = srcAttr.startsWith('data:') ? 'img' : (srcAttr.split('/').pop().split('?')[0].replace(/\.[a-z]+$/i, '').replace(/[^\w-]+/g, '-').slice(0, 40) || 'img')
         const uniq = pre + (bgUrl ? 'ava' : name) + '-' + (++imgN)
-        // заглушка архиватора: настоящая картинка — фон <img>, её размер — background-size
         const ok = await imageBytes(bgUrl ? { src: bgUrl, naturalWidth: 0 } : el, uniq)
         const mode = bgUrl ? (cs.backgroundSize === 'contain' ? 'FIT' : 'FILL') : cs.objectFit === 'contain' ? 'FIT' : cs.objectFit === 'none' ? 'CROP' : 'FILL'
         if (flipOf(cs)) warnings.push('“' + m.name + '”: image is flipped (scaleX/scaleY −1) — it arrives unflipped in Figma')
@@ -806,19 +684,13 @@
       }
       if (figmaId) {
         m.type = 'INSTANCE'; P('component', m.name + ' [' + m.alias + ']')
-        // data-figma-variant="Align=Center" — какой вариант набора библиотеки взять (иначе вариант по умолчанию)
         if (!el.hasAttribute('data-figma-instance-of') && el.getAttribute('data-figma-variant')) P('variant', el.getAttribute('data-figma-variant'))
       }
 
       const flex = cs.display === 'flex' || cs.display === 'inline-flex'
       const gridBox = cs.display === 'grid' || cs.display === 'inline-grid'
       let myGrid = null, wrapMulti = false
-      // background-clip: text — фон рисуется буквами: это заливка текста, а не рамка вокруг него
-      // (ник с градиентом, «Разблокировать хайлайт»). Иначе градиент уходил в рамку, а текст — чёрный
       const clipText = /\btext\b/.test(cs.backgroundClip || '') || /\btext\b/.test(cs.webkitBackgroundClip || '')
-      // фон буквами рисует и текст потомков, если их буквы прозрачные (ник: градиент на обёртке,
-      // текст во вложенном span). Прозрачными буквы делает color или -webkit-text-fill-color (у сайта
-      // так: color золотой, text-fill — transparent) — ищем такой фон у себя и выше
       const glyph = (c) => alphaOf(c.webkitTextFillColor || c.color)
       let textFill = null
       if (clipText || glyph(cs) === 0) {
@@ -830,16 +702,13 @@
       }
       const hasBox = (!clipText && (!!cssColor(cs.backgroundColor) || cs.backgroundImage !== 'none')) || (px(cs.borderTopWidth) && cs.borderTopStyle !== 'none')
         || [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].some(px) || px(cs.borderTopLeftRadius) || cs.boxShadow !== 'none' || flex
-      // текст внутри инстанса (подсказка библиотеки по data-figma-key) — ребёнком TEXT: ляжет правкой текста
       const texty = (m.type !== 'INSTANCE' || !!figmaId) && isTexty(el)
       if (texty && (hasBox || m.type === 'INSTANCE')) {
-        // кнопка, бейдж, подпись с фоном: бокс остаётся фреймом, текст — его единственный ребёнок
         const range = d.createRange(); range.selectNodeContents(el); const tr = range.getBoundingClientRect()
         const lb2 = lineBox(tr, cs)
         const t = { type: 'TEXT', name: 'text', alias: alias('html:text'), w: Math.round(tr.width), h: lb2.h, props: [], children: [] }
         if (!flex) t.props.push(['position', '(' + Math.round(tr.left - r.left) + ', ' + Math.round(lb2.top - r.top) + ')'])
         const runs = textRuns(el, cs), bcs = runs ? runs.base : cs
-        // несколько строк — ширина фиксирована, высота по тексту; иначе Figma вытянет абзац в одну строку
         const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2
         const multi = tr.height > lh * 1.5
         t.props.push(['sizing', multi ? 'FIXED × HUG' : 'HUG × HUG'], ['text', '"' + (runs ? runs.text : el.innerText.replace(/\s+/g, ' ').trim()) + '"'], ['font', fontOf(bcs).replace(/\/.*$/, '') + fontOf(cs).slice(fontOf(cs).indexOf('/'))])
@@ -873,14 +742,11 @@
         return m
       }
 
-      // раскладка
       if (flex) {
         const col = cs.flexDirection.startsWith('column')
         if (cs.flexDirection.endsWith('reverse')) warnings.push('“' + m.name + '”: flex-direction reverse — children are in normal order in Figma')
         const parts = [col ? 'VERTICAL' : 'HORIZONTAL']
         let gap = px(col ? cs.rowGap : cs.columnGap)
-        // стопка аватаров: у всех детей, кроме первого, одинаковый отрицательный margin — в Figma это
-        // отрицательный itemSpacing
         {
           const flow = [...el.children].filter((c) => { const k = w.getComputedStyle(c); return k.display !== 'none' && k.position !== 'absolute' && k.position !== 'fixed' })
           const ms = flow.slice(1).map((c) => px(w.getComputedStyle(c)[col ? 'marginTop' : 'marginLeft']))
@@ -893,9 +759,6 @@
         const pad = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(px); if (pad.some(Boolean)) parts.push('pad [' + pad.join(', ') + ']')
         const main = ALIGN_MAIN[cs.justifyContent] || 'MIN', cross = ALIGN_CROSS[cs.alignItems] || 'MIN'
         if (main !== 'MIN' || cross !== 'MIN') parts.push('align ' + main + '/' + cross)
-        // перенос: в одну строку — обычный ряд (у ряда с переносом Figma растягивает детей по
-        // высоте непредсказуемо: кнопки 64 становились 32); строк несколько — перенос, а растянутым
-        // детям ниже ставится их высота, не FILL
         if (cs.flexWrap === 'wrap') {
           const lines = new Set()
           for (const c of el.children) {
@@ -923,22 +786,15 @@
         } else warnings.push('“' + m.name + '”: grid without tracks in the computed style — children placed absolutely')
       }
       else if (!abs && el.children.length && !flex) {
-        // обычный поток: дети встанут по position, как во фрейме без auto-layout
       }
-      // sizing: главная ось — FILL при flex-grow, поперечная — FILL при stretch
       let sh = 'FIXED', sv = 'FIXED'
       if (parentFlex) {
         const grow = parseFloat(cs.flexGrow) > 0
         const stretch = cs.alignSelf === 'stretch' || (cs.alignSelf === 'auto' && (parentFlex.alignItems === 'stretch' || parentFlex.alignItems === 'normal'))
-        // в ряду с переносом на несколько строк растяжение по поперечной оси — высотой строки, FIXED
         const cross = stretch && !parentFlex.wrapMulti
         if (parentFlex.column) { if (grow) sv = 'FILL'; if (cross) sh = 'FILL' } else { if (grow) sh = 'FILL'; if (cross) sv = 'FILL' }
       }
-      if (flex && !parentFlex) { /* корень или ребёнок потока: размеры фиксированные */ }
-      // data-figma-hug (или ="v" / "h"): автолейаут по содержимому — блок вырастет, если в Figma
-      // допишут текст (заметки figma-page.py --notes). FILL остаётся FILL
-      // перенос в одну строку у блока шириной по содержимому (inline-flex, absolute, ребёнок ряда без
-      // grow, ширина не задана) — HUG: FIXED не даст ряду вырасти, если в Figma допишут текст
+      if (flex && !parentFlex) {  }
       if (flex && cs.flexWrap === 'wrap' && !wrapMulti && sh === 'FIXED') {
         const fit = cs.display === 'inline-flex' || abs || cs.cssFloat !== 'none'
           || (parentFlex && !parentFlex.grid && (parentFlex.column ? cs.alignSelf !== 'stretch' && parentFlex.alignItems !== 'stretch' && parentFlex.alignItems !== 'normal' : !(parseFloat(cs.flexGrow) > 0)))
@@ -959,17 +815,15 @@
       if (cs.mixBlendMode && cs.mixBlendMode !== 'normal') P('blend', cs.mixBlendMode.toUpperCase().replace('-', '_'))
       const tm = /matrix\(([-\d.e]+),\s*([-\d.e]+)/.exec(cs.transform)
       if (tm) { const deg = r2(Math.atan2(+tm[2], +tm[1]) * 180 / Math.PI); if (Math.abs(deg) >= 0.5) P('rotation', r2(-deg) + '°') }
-      // заливки: цвет, градиент, картинка фона
       const bg = !clipText && cssColor(cs.backgroundColor); if (bg) P('fill', bg)
       const gm = /(linear|radial)-gradient\(/.test(cs.backgroundImage)
-      if (gm && clipText) { /* фон — заливка текста (background-clip: text), у рамки его нет */ }
+      if (gm && clipText) {  }
       else if (gm) {
         const gs = gradSpec(cs.backgroundImage)
         if (gs) P('fill', gs)
         else warnings.push('“' + m.name + '”: gradient not parsed — ' + cs.backgroundImage.slice(0, 60))
       } else if (/^url\(/.test(cs.backgroundImage)) {
         const um = [null, cssUrl(cs.backgroundImage) || '']
-        // фон, вшитый data:, — сразу байтами, без загрузки картинки
         if (/^data:image\//i.test(um[1])) {
           const uniq = pre + 'bg-' + (++imgN)
           const ok = await imageBytes({ src: um[1], naturalWidth: 0 }, uniq)
@@ -981,14 +835,11 @@
         catch (_e) { warnings.push('“' + m.name + '”: background image did not load — skipped') }
         }
       }
-      // обводка: CSS border лежит внутри бокса
       const bw = px(cs.borderTopWidth)
       if (bw && cs.borderTopStyle !== 'none') {
         const sc = cssColor(cs.borderTopColor); if (sc) P('stroke', sc + ' w=' + bw + ' INSIDE')
         if ([cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth].some((v) => px(v) !== bw)) warnings.push('“' + m.name + '”: border sides have different widths — the top one used')
       }
-      // эффекты. Браузер пишет тень цветом вперёд и «inset» в конце: «rgb(…) 0px 0px 0px 1px inset»;
-      // теней может быть несколько через запятую
       const hasBorder = !!(bw && cs.borderTopStyle !== 'none')
       for (const one of cs.boxShadow === 'none' ? [] : cs.boxShadow.split(/,(?![^(]*\))/)) {
         const inset = /\binset\b/.test(one)
@@ -998,8 +849,6 @@
         const sc = cssColor((one.match(/rgba?\([^)]*\)/) || [''])[0])
         if (!sc) continue
         const hex = sc.split(' ')[0], op = /@ (\d+)%/.test(sc) ? /@ (\d+)%/.exec(sc)[1] : '100'
-        // кольцо без размытия и сдвига (контурная кнопка: inset 0 0 0 1px) — это обводка: тень у фрейма
-        // без заливки Figma не рисует вовсе
         if (!ox && !oy && !blur && spread > 0 && !hasBorder && !m.props.some((p) => p[0] === 'stroke')) { P('stroke', sc + ' w=' + spread + (inset ? ' INSIDE' : ' OUTSIDE')); continue }
         P('effect', (inset ? 'INNER_SHADOW' : 'DROP_SHADOW') + ' r=' + blur + ' offset=(' + ox + ',' + oy + ')' + (spread ? ' spread=' + spread : '') + ' color=' + hex + '@' + op + '%')
       }
@@ -1008,7 +857,6 @@
       const lb = /blur\(([\d.]+)px\)/.exec(cs.filter || '')
       if (lb) P('effect', 'LAYER_BLUR r=' + r2(+lb[1] * 2) + ' figma · css blur(' + lb[1] + 'px)')
 
-      // дети: элементы и голые текстовые узлы
       const myFlex = flex ? { column: cs.flexDirection.startsWith('column'), alignItems: cs.alignItems, wrapMulti } : myGrid ? { grid: myGrid } : null
       const pz = pseudoModels.get(el)
       if (pz && pz.before) m.children.push(pz.before)
@@ -1030,8 +878,6 @@
         }
       }
       if (pz && pz.after) m.children.push(pz.after)
-      // z-index детей — порядком слоёв (в Figma выше тот, кто позже). Только если z-index кто-то задал.
-      // В auto-layout двигаем лишь абсолютных: порядок остальных — это раскладка
       if (m.children.some((c) => c._zset)) {
         const key = (c) => (c._z === undefined ? 0 : c._z)
         if (!myFlex) m.children = m.children.map((c, i) => [c, i]).sort((a, b) => key(a[0]) - key(b[0]) || a[1] - b[1]).map((x) => x[0])
@@ -1044,13 +890,7 @@
       return m
     }
 
-    // ::before / ::after: обход видит только настоящие узлы, а точки, полоски, значки сайты рисуют
-    // псевдоэлементами — в дампе их не было. Каждый видимый псевдоэлемент по одному становится
-    // настоящим <figma-pseudo> с его вычисленными стилями (inline !important), с копии снимается
-    // узел дампа, копия сразу убирается. Основной обход идёт по нетронутой странице и ставит готовый
-    // узел первым (::before) или последним (::after) ребёнком. Нетронутой — потому что вставка
-    // меняет соседям :first-child и подобные: «первый» в списке терял свой цвет
-    const pseudoModels = new Map()   // элемент → { before, after }
+    const pseudoModels = new Map()
     async function pseudoPass() {
       const sheet = new w.CSSStyleSheet()
       sheet.replaceSync('[data-figma-pseudo="before"]::before,[data-figma-pseudo="after"]::after{content:none!important;display:none!important}')
@@ -1069,7 +909,6 @@
             const pcs = w.getComputedStyle(el, '::' + which)
             const content = pcs.content
             if (!content || content === 'none' || content === 'normal' || pcs.display === 'none' || pcs.visibility === 'hidden') continue
-            // текст и картинка из content; counter() не считаем — замечание
             let text = '', url = null
             for (const t of content.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|attr\(\s*([\w-]+)\s*\)|url\(\s*["']?([^"')]+)["']?\s*\)|counters?\(/g)) {
               if (t[1] !== undefined || t[2] !== undefined) text += unesc(t[1] !== undefined ? t[1] : t[2])
@@ -1077,17 +916,16 @@
               else if (t[4]) url = t[4]
               else warnings.push('“' + label(el, which) + '”: counter in content — text not transferred')
             }
-            if (!text.trim() && !url && !visual(pcs)) continue   // clearfix, невидимая зона клика
+            if (!text.trim() && !url && !visual(pcs)) continue
             const sibs = [...el.children].map((c) => c.getBoundingClientRect()), box = el.getBoundingClientRect()
             const p = d.createElement('figma-pseudo')
             for (let i = 0; i < pcs.length; i++) { const k = pcs[i]; if (!SKIP.test(k)) p.style.setProperty(k, pcs.getPropertyValue(k), 'important') }
             p.setAttribute('data-figma-name', (el.getAttribute('data-figma-name') || el.classList[0] || el.tagName.toLowerCase()) + '::' + which)
-            if (url) { const img = d.createElement('img'); img.src = url; img.setAttribute('style', 'display:block;width:100%;height:100%'); p.appendChild(img); try { await img.decode() } catch (_e) { /* пустая картинка — замечание даст обход */ } }
+            if (url) { const img = d.createElement('img'); img.src = url; img.setAttribute('style', 'display:block;width:100%;height:100%'); p.appendChild(img); try { await img.decode() } catch (_e) {  } }
             else if (text) p.textContent = text
             el.setAttribute('data-figma-pseudo', which)
             if (which === 'before') el.prepend(p); else el.append(p)
             try {
-              // копия должна встать ровно на место псевдоэлемента: соседи и сам элемент не двигаются
               const moved = [...el.children].filter((c) => c !== p).some((c, i) => { const a = sibs[i], b = c.getBoundingClientRect(); return Math.abs(a.left - b.left) > 0.5 || Math.abs(a.top - b.top) > 0.5 || Math.abs(a.width - b.width) > 0.5 || Math.abs(a.height - b.height) > 0.5 })
                 || ['left', 'top', 'width', 'height'].some((k) => Math.abs(box[k] - el.getBoundingClientRect()[k]) > 0.5)
               if (moved) { warnings.push('“' + label(el, which) + '”: pseudo-element not transferred — its copy shifted the siblings'); continue }
@@ -1095,7 +933,6 @@
               const flexP = /flex/.test(ecs.display) ? { column: ecs.flexDirection.startsWith('column'), alignItems: ecs.alignItems, wrapMulti: false } : null
               const pm = await walk(p, { left: er.left, top: er.top }, flexP)
               if (!pm) continue
-              // в сетке ячейку псевдоэлементу не считаем — кладём абсолютно по месту
               if (/grid/.test(ecs.display) && !pm.props.some((q) => q[0] === 'absolute')) pm.props.push(['absolute', 'true'])
               const slot = pseudoModels.get(el) || {}
               slot[which] = pm; pseudoModels.set(el, slot)
@@ -1111,16 +948,13 @@
     if (root && pick && pick.getAttribute && pick.getAttribute('data-figma-root')) root.name = pick.getAttribute('data-figma-root')
     if (!root) throw new Error('no visible elements in the HTML')
     root.props = root.props.filter((p) => p[0] !== 'position')
-    // номера #n — по порядку дерева: узлы псевдоэлементов снимались раньше остальных
     {
       const real = new Map(ids.map((x) => { const i = x.indexOf(' '); return [x.slice(0, i), x.slice(i + 1)] }))
       ids.length = 0; let k = 0
       ;(function re(m) { const nw = '#' + (++k); ids.push(nw + ' ' + real.get(m.alias)); m.alias = nw; m.children.forEach(re) })(root)
     }
 
-    // сериализация — тот же вид, что печатает code.js
     const lines = []
-    // иерархия — отступом в 2 пробела, без линий дерева: свойства и дети на колонку глубже заголовка
     const render = (m, prefix) => {
       lines.push(prefix + (m.type === 'INSTANCE' ? '⟡ ' : '') + m.type + ' "' + m.name + '" [' + m.alias + '] ' + m.w + '×' + m.h)
       for (const [k, v] of m.props) lines.push(prefix + '  ' + k + ': ' + v)
@@ -1132,13 +966,11 @@
       + 'resolvedBackground: ' + (bodyBg ? bodyBg.split(' ←')[0] : '#FFFFFF (page default)') + '\n'
       + 'source: html · width ' + w.innerWidth + ' · ' + count + ' nodes\n'
       + '---\n' + lines.join('\n') + '\n\n=== IDS ===\n' + ids.join('\n') + '\n'
-      // замечания — в самом дампе: в окне плагина их легко не заметить (подсказка «наведи»)
       + (warnings.length ? '\n=== WARNINGS ===\n' + warnings.map((x) => '- ' + x).join('\n') + '\n' : '')
     return { text, files, warnings, nodes: count }
   }
 
 
-  // Zip без сжатия (store): достаточно для десятка SVG, библиотек не нужно
   const CRC = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0 } return t })()
   function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0 }
   function buildZip(files) {

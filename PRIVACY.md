@@ -1,7 +1,7 @@
 # Mokt — Privacy Policy
 
-Effective 10 December 2026. Applies to the Mokt agent plugin: the `mokt` MCP server and the Mokt skill, in
-Claude Code, Codex and ChatGPT. The same text is at https://mokt.dev/privacy/.
+Effective 10 December 2026, updated 12 December 2026. Applies to the Mokt agent plugin: the `mokt` MCP server
+and the Mokt skill, in Claude Code, Codex and ChatGPT, and to the Mokt extension for Chrome. The same text is at https://mokt.dev/privacy/.
 
 ## In short
 
@@ -21,6 +21,18 @@ Mokt does not receive, collect or store any data about you or about what you do 
 
 Nobody on Mokt's side. Your AI agent receives the tool results you ask for; how that agent and its provider
 (such as Anthropic or OpenAI) handle data is covered by their own privacy policies.
+
+## Mokt for Chrome
+
+The Mokt extension works in your browser and sends nothing to the developer. To take a screenshot or copy a
+layout, it reads the page you are on (its text, styles and images). Screenshots and copied layouts go to your
+clipboard or your Downloads folder. Settings (the bridge key and port) stay in Chrome's local storage on your
+computer.
+
+The agent bridge is optional and off until you turn it on. It connects only to Mokt running on your own computer
+(127.0.0.1), and only with the key you paste into the extension's Options. Through it, your AI agent opens pages
+and receives the pages and screenshots it asks for, as described above. To turn it off, clear the key in Options
+or remove the extension.
 
 ## How long it is kept
 

@@ -1,6 +1,4 @@
-// ── функции, которые выполняются на странице (передаются исходником через /eval или prep у /shot)
 
-// spec: замер по списку селекторов — рамка, шрифт, цвета, отступы, скругления, раскладка. Цвета в hex
 function pageSpec(o) {
   const hex = (c) => {
     const m = /rgba?\(([^)]+)\)/.exec(c || ''); if (!m) return c
@@ -17,7 +15,6 @@ function pageSpec(o) {
   for (const [name, sel] of list) {
     let els = []
     try { els = [...document.querySelectorAll(sel)] } catch (e) { out[name] = { error: 'selector: ' + e.message }; continue }
-    // из нескольких — видимый (больше всего площади в окне), никто не виден — первый
     const seen = (x) => { const q = x.getBoundingClientRect(); return Math.max(0, Math.min(q.right, innerWidth) - Math.max(q.left, 0)) * Math.max(0, Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) }
     const e = els.length > 1 ? els.reduce((p, q) => (seen(q) > seen(p) ? q : p)) : els[0]
     if (!e) { out[name] = null; continue }
@@ -46,12 +43,7 @@ function pageSpec(o) {
   return out
 }
 
-// extract: блок с сайта в стенд один в один — HTML (с открытыми shadow DOM, внутри оболочек предков) и только тот CSS, что к нему
-// относится: правила, чьи селекторы (без :hover, ::before и т. п.) совпадают с блоком или его потомками,
-// в своих @media / @supports / @layer / @container; @keyframes по используемым анимациям; @font-face по
-// используемым шрифтам; значения CSS-переменных и наследуемое от предков — на обёртке. Адреса — абсолютные
 function pageExtract(o) {
-  // из нескольких совпадений — видимый: в ленте первая карточка часто вне экрана
   const seen = (x) => { const q = x.getBoundingClientRect(); return Math.max(0, Math.min(q.right, innerWidth) - Math.max(q.left, 0)) * Math.max(0, Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) }
   const all = [...document.querySelectorAll(o.select)]
   const root = all.length > 1 ? all.reduce((p, q) => (seen(q) > seen(p) ? q : p)) : all[0]
@@ -65,13 +57,11 @@ function pageExtract(o) {
     const base = sel.replace(PSEUDO, '').replace(/\(\s*\)/g, '')
     for (const part of base.split(',')) {
       const q = part.trim().replace(/[>+~]\s*$/, '').trim() || '*'
-      try { if (subtree.some((e) => e.matches(q))) return true } catch (_e) { /* :host и прочее — ниже */ }
+      try { if (subtree.some((e) => e.matches(q))) return true } catch (_e) {  }
       if (/:host/.test(part)) return true
     }
     return false
   }
-  // база для встроенных стилей и атрибутов — адрес, с которого документ загружен (и <base>): лента клипов
-  // переписывает адрес через pushState, и относительные пути от location ушли бы не туда
   const navUrl = (performance.getEntriesByType('navigation')[0] || {}).name || location.href
   const baseEl = document.querySelector('base[href]')
   const docBase = baseEl ? new URL(baseEl.getAttribute('href'), navUrl).href : navUrl
@@ -96,27 +86,21 @@ function pageExtract(o) {
   }
   const sheets = [...document.styleSheets, ...(document.adoptedStyleSheets || [])]
   for (const sr of shadows) sheets.push(...sr.styleSheets, ...(sr.adoptedStyleSheets || []))
-  // листы с чужого домена (CDN) страница не даёт прочитать — их текст mokt-mcp скачал сам (o.extra) и
-  // разбираем отдельным листом, не подключая к странице
   const extra = new Map((o.extra || []).map((x) => [x.href, x.text]))
   for (const sh of sheets) {
     try { visit(sh.cssRules, sh.href || docBase, kept) } catch (_e) {
-      if (sh.href && extra.has(sh.href)) { try { const c = new CSSStyleSheet(); c.replaceSync(extra.get(sh.href)); visit(c.cssRules, sh.href, kept); continue } catch (_e2) { /* не разобрался — в skipped */ } }
+      if (sh.href && extra.has(sh.href)) { try { const c = new CSSStyleSheet(); c.replaceSync(extra.get(sh.href)); visit(c.cssRules, sh.href, kept); continue } catch (_e2) {  } }
       skipped.push(sh.href || 'inline stylesheet')
     }
   }
   const css = kept.join('\n')
-  // анимации и шрифты, которые блок правда использует
   const anim = new Set(), fam = new Set()
   for (const e of subtree) { const cs = getComputedStyle(e); cs.animationName.split(',').forEach((x) => x.trim() !== 'none' && anim.add(x.trim())); cs.fontFamily.split(',').forEach((x) => fam.add(x.replace(/["']/g, '').trim().toLowerCase())) }
   for (const m of css.matchAll(/animation(?:-name)?\s*:\s*([^;}]+)/g)) for (const w of m[1].split(/[\s,]+/)) if (keyframes.has(w)) anim.add(w)
   const kf = [...anim].filter((x) => keyframes.has(x)).map((x) => keyframes.get(x))
   const ff = fonts.filter((f) => fam.has(f.family.toLowerCase())).map((f) => f.css)
-  // переменные: значения, как их видит корень блока (заданы у :root или предков)
   const rcs = getComputedStyle(root), vars = []
   for (const v of new Set([...(css + kf.join('')).matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]))) { const val = rcs.getPropertyValue(v).trim(); if (val) vars.push(v + ': ' + val) }
-  // наследуемое от предков — на обёртке; ширина обёртки — ширина содержимого родителя: тогда width: 100%,
-  // calc(100% - …) и проценты у блока считаются как на странице
   const par = root.parentElement || root, pcs = getComputedStyle(par)
   const inh = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'text-rendering', '-webkit-font-smoothing'].map((p) => p + ': ' + pcs.getPropertyValue(p)).filter((x) => !/:\s*$/.test(x))
   const r = root.getBoundingClientRect()
@@ -127,9 +111,6 @@ function pageExtract(o) {
     .replace(/\s(src|href|poster)="([^"]+)"/g, (m, a, u) => { if (/^(data:|#|javascript:|mailto:)/.test(u)) return m; try { return ' ' + a + '="' + new URL(u, docBase).href + '"' } catch (_e) { return m } })
     .replace(/\ssrcset="([^"]+)"/g, (m, v) => ' srcset="' + v.split(',').map((x) => { const [u, d] = x.trim().split(/\s+/); try { return new URL(u, docBase).href + (d ? ' ' + d : '') } catch (_e) { return x } }).join(', ') + '"')
   const pw = par.getBoundingClientRect().width - parseFloat(pcs.paddingLeft) - parseFloat(pcs.paddingRight) - parseFloat(pcs.borderLeftWidth) - parseFloat(pcs.borderRightWidth)
-  // цепочка предков — пустые оболочки с их тегами и классами (display: contents — без своей раскладки):
-  // правила вида «.hcPmuh .info» записаны через предка и без него в стенде не применились бы.
-  // Атрибуты html и body (класс темы и т. п.) — отдельно, для <html> и <body> файла
   let chain = 0
   for (let p = root.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
     const sh = p.cloneNode(false)

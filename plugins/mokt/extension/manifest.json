@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Mokt",
-  "version": "1.0.1",
-  "description": "Capture live sites: full-page HTML stands, PNGs of pages and blocks, frozen hover states. A bridge to AI agents via MCP.",
+  "version": "1.0.0",
+  "description": "Companion to Mokt MCP: your AI agent works in your Chrome. Copy a site's code in a click, save any element as a sharp PNG.",
   "action": {
     "default_title": "Mokt (Alt+Shift+F)",
     "default_icon": {
@@ -44,8 +44,7 @@
     },
     "freeze": {
       "suggested_key": {
-        "default": "Alt+Shift+Z",
-        "windows": "Alt+Z"
+        "default": "Alt+Shift+Z"
       },
       "description": "Freeze the page (popups and tooltips stay open)"
     },

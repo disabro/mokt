@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "mokt",
   "displayName": "Mokt",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Lets your AI agent capture web pages with their styles, images and interactive states, and recreate them in your project. Runs locally: no server, no accounts, no telemetry.",
   "homepage": "https://mokt.dev",
   "repository": "https://github.com/disabro/mokt",

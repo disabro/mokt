@@ -318,7 +318,8 @@ is reconnected in `/mcp`.
 `mode: "bridge"` — the person wants you to work in their own Chrome (their sign-ins): the bridge starts in place
 of Mokt's Chrome. `mode: "own"` — back. If the extension is not connected yet, the server itself puts the key on the
 person's clipboard (the value never appears in the response): tell them to right-click the Mokt icon → "Options" → paste
-the key. Never read, search for or paste the key yourself.
+the key. Never read, search for or paste the key yourself. If the wanted mode is already running but the bridge on the port is older than the
+version on disk, the same call restarts it too: one `restart` is enough.
 
 ### `run`: a script over many pages
 

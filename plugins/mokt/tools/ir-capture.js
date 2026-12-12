@@ -1,85 +1,28 @@
 #!/usr/bin/env node
-// Снимок состояний сайта для Mokt — инструмент на стороне агента.
-// Chrome по протоколу DevTools, без зависимостей (Node 22+: глобальные fetch и WebSocket).
-// На каждое состояние (попап, модалка, открытое меню) — дамп (v4) ТОЛЬКО нужного элемента,
-// его ассеты и скриншот элемента. Страница целиком одним HTML — команда /page (ниже).
 //
 //   node tools/ir-capture.js states.json [--out dir] [--headful] [--profile dir]
-//   node tools/ir-capture.js <url> <selector> [--name имя] [--width 1440]      — одно состояние
-//   node tools/ir-capture.js --scan <url> [--steps '[…]']                      — разведка страницы
 //
 // states.json:
 //   { "url": "https://site/", "width": 1440, "height": 900,
 //     "states": [
 //       { "name": "paywall", "url": "?state=paywall", "select": ".sc-eIvWMf" },
 //       { "name": "menu", "steps": [{ "click": ".burger" }, { "wait": ".menu" }], "select": ".menu" } ] }
-// Шаги: click, hover, type {type, text}, key, wait (селектор или мс), scroll (селектор), eval (JS).
-// Каждое состояние начинается с чистой загрузки адреса; "keep": true — продолжить с предыдущего.
-// Результат: <out>/<name>/dump.txt, figma-assets/, shot.png; <out>/<name>.zip — для плагина.
 //
-// Постоянный режим — Chrome с профилем открыт, инструмент ждёт команд на 127.0.0.1:8799:
 //   node tools/ir-capture.js --serve [--port 8799] [--profile ~/.ir-profile] [--out dir] [--headless] [--idle-exit 20]
-//   Без работы 20 мин (ни команд, ни смены вкладок) закрывается вместе с Chrome; 0 — не закрываться
-//   Пользователь ходит по сайтам сам; агент снимает активную вкладку как есть или гоняет сценарий:
 //   curl -s localhost:8799/tabs
-//   curl -s localhost:8799/scan    -d '{}'                                  — активная вкладка как есть
-//   curl -s localhost:8799/capture -d '{"name":"menu","select":".menu"}'   — снять, не перезагружая
-//   curl -s localhost:8799/capture -d @states.json                         — сценарий (с url — в новой вкладке)
 //   curl -s localhost:8799/goto    -d '{"url":"https://…"}'
-//   curl -s localhost:8799/eval    -d '{"tab":"…","js":"document.title"}'  — значение выражения (до 50 МБ)
 //   curl -s localhost:8799/page    -d '{"name":"surf-top","tab":"leaderboard/surf","steps":[{"scroll":"end"}],"out":"…/_src-surf-top.html"}'
-//   curl -s localhost:8799/page    -d '{"name":"configs","url":"…","network":true,"shots":[{"name":"base","steps":[…]},{"name":"dd-open","steps":[{"click":{"selector":".select-button"},"input":"cdp"},{"expect":{"text":"PRO-игроки"}}]}]}'
-//                                  — серия снимков одной загрузки: _src-configs-base.html, _src-configs-dd-open.html (+ .network.json)
-//   без "out" файлы /page и /duo — в ~/Downloads/mokt/ (не в --out), путь — в warnings
-//   curl -s localhost:8799/duo     -d '{"tab":"…","select":"[role=dialog]","scale":"2x","name":"login-modal","out":"…"}'   — только мост:
-//                                  модалка отдельно от фона: screen / background / background-clean / modal.png + layout.json
-//   curl -s localhost:8799/info    -d '{}'                                  — режим (bridge/serve), версии, pid и argv для перезапуска
-//   curl -s localhost:8799/open    -d '{"url":"https://…"}'                 — новая вкладка, в ответе tabId (дальше "tabId": …)
-//   curl -s localhost:8799/close   -d '{"tabId":…,"back":…}'               — закрыть свою вкладку, вернуть человека на back
-//   curl -s localhost:8799/reload  -d '{}'                                  — только мост: перезагрузить расширение с диска
-//   curl -s localhost:8799/steps   -d '{"tab":"…","steps":[…]}'            — шаги без снимка (для run в mokt-mcp)
-//   curl -s localhost:8799/shot    -d '{"tab":"…","steps":[…],"prep":"JS"}' — PNG; prep считает вырез (его пишет mokt-mcp)
 //   curl -s -X POST localhost:8799/stop
-// Справочник для людей и агентов — extension/README.md и extension/docs/.
 //
-// /page — страница целиком одним HTML-файлом для стендов: DOM как сейчас на
-// экране, CSS полностью из CSSOM (с правилами insertRule и теми, что сейчас не действуют),
-// картинки, фоны, шрифты и SVG-спрайты вшиты data-URI, скрипты убраны, своя CSP страницы-архива,
-// шапка-комментарий с адресом, временем, окном и шагами. С "url" — в новой вкладке, без — "tab"
-// или активная как есть. Без "out" — <--out>/_src-<name>.html. Ответ: путь, размер, число правил
-// CSS, вшитых ресурсов и что не загрузилось. Код: extension/src/page.js + extension/page-assemble.js.
-// Шаги для /page и /capture, кроме перечисленных выше: {"scroll":"end"} — докрутить главную
-// прокрутку до конца, пока подгружается, и вернуться наверх ("in": селектор — своя область);
-// {"width":1920,"height":1080} — размер окна страницы до конца команды; {"hide":".sel"} — убрать
-// узел из файла /page (баннер cookie, виджет поддержки).
 //
-// Ещё в /page: "assets":"files" — ресурсы файлами в _src-<name>_files/ рядом, в HTML относительные
-// пути (страница с сотнями превью иначе 100 МБ base64); "keepTab":true — вкладку с "url" не
-// закрывать, дальше /eval, /capture, /page по "tabId" из ответа. Заглушка защиты от ботов
-// (Cloudflare 1015, «Just a moment») — "blocked" в ответе, файл в _blocked/, хороший не затирается.
-// Значения шагов eval — "evals" в ответе.
-// Шаги click / wait / expect по тексту: {"click":{"text":"WR","timeout":10000}} — ждёт, пока
-// сайт дорисует; {"expect":{"selector":"button.active","text":"WR"}} — состояние не то → ошибка,
-// а не снимок исходной страницы; "contains" — подстрока вместо точного текста.
 //
-// Пакетный снимок страниц: pages.json — массив { name, url, steps, assets? } или
-// { pause, assets, pages: [...] }; каждая — в новой вкладке, между ними пауза (по умолчанию 30 с,
-// --pause N), на заглушке — стоп. Итог — <out>/_src-<name>.html и <out>/pages-report.json.
-// Уже запущенный мост на порту подхватывается.
 //   node tools/ir-capture.js --bridge pages.json --out ~/…/work [--pause 30]
 //
-// Мост к основному Chrome — без своего браузера и без флага автоматизации:
 //   node tools/ir-capture.js --bridge [--port 8799] [--out dir]
-//   Те же команды выполняет расширение Mokt в твоём обычном Chrome (оно само подключается
-//   к 127.0.0.1:8799/ext).
-// Защита: запросы со страниц браузера (с заголовком Origin, кроме расширения) отклоняются —
-// чужой сайт не сможет через localhost кликать в твоих вкладках.
-//   "tab": "кусок адреса" в теле — выбрать вкладку; иначе — последняя активная.
 const fs = require('fs'), path = require('path'), os = require('os'), { spawn } = require('child_process')
 const crypto = require('crypto')
 const ROOT = path.join(__dirname, '..')
 
-// ── аргументы
 const argv = process.argv.slice(2)
 const flag = (k) => { const i = argv.indexOf(k); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v }
 const bool = (k) => { const i = argv.indexOf(k); if (i < 0) return false; argv.splice(i, 1); return true }
@@ -91,11 +34,10 @@ const STEPS = flag('--steps')
 const HEADFUL = bool('--headful')
 const SCAN = bool('--scan')
 const BRIDGE_MODE = bool('--bridge')
-// ключ моста: общий с расширением (его параметры), здесь — ~/.mokt/bridge-key, создаётся при первом запуске
 const KEY_FILE = path.join(os.homedir(), '.mokt', 'bridge-key')
 let KEY = '', KEY_NEW = false
 if (BRIDGE_MODE) {
-  try { KEY = fs.readFileSync(KEY_FILE, 'utf8').trim() } catch (_e) { /* ещё нет */ }
+  try { KEY = fs.readFileSync(KEY_FILE, 'utf8').trim() } catch (_e) {  }
   if (!KEY) {
     KEY = crypto.randomBytes(16).toString('hex'); KEY_NEW = true
     fs.mkdirSync(path.dirname(KEY_FILE), { recursive: true, mode: 0o700 })
@@ -107,7 +49,7 @@ const SERVE = bool('--serve') || BRIDGE_MODE
 const HEADLESS = bool('--headless')
 const PORT = +(flag('--port') || 8799)
 const PAUSE = flag('--pause')
-const IDLE_FLAG = flag('--idle-exit')   // минут без работы до закрытия (serve); 0 — не закрываться   // пакет: секунд между страницами
+const IDLE_FLAG = flag('--idle-exit')
 
 let plan, BATCH = null
 if (SERVE && argv[0] && /\.json$/i.test(argv[0])) BATCH = JSON.parse(fs.readFileSync(argv[0], 'utf8'))
@@ -120,21 +62,17 @@ else { console.error(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 20
 const SNAPSHOT = fs.readFileSync(path.join(ROOT, 'dist/html-snapshot.js'), 'utf8')
 const PAGE_JS = fs.readFileSync(path.join(ROOT, 'extension/src/page.js'), 'utf8')
 const { moktAssemble } = require(path.join(ROOT, 'extension/page-assemble.js'))
-const VERSION = 'ir-capture (Mokt v' + JSON.parse(fs.readFileSync(path.join(ROOT, 'extension/manifest.json'), 'utf8')).version + ')'
+const { fixSpriteIds } = require(path.join(__dirname, 'lib/svg-ids.js'))
+const VERSION = 'ir-capture (Mokt v' + JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/version.json'), 'utf8')).version + ')'
 
 // ── Chrome
 function findChrome() {
-  // macOS, Windows (обычная установка — Program Files; без прав администратора — в профиле пользователя), Linux
   const win = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'))
   const c = [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', path.join(os.homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
     '/Applications/Chromium.app/Contents/MacOS/Chromium', ...win,
     '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'].filter(Boolean)
   const f = c.find((p) => fs.existsSync(p)); if (!f) throw new Error('Chrome not found — install Google Chrome or set its path in the CHROME environment variable'); return f
 }
-// Брошенные Chrome от прошлых запусков: ir-capture убили жёстко (kill -9, падение) — его Chrome остался сиротой
-// (родитель — launchd, PID 1) и висит с сотнями МБ. Перед запуском своего гасим такие: только главный процесс Chrome
-// с нашим профилем или с временным профилем Mokt (ir-capture-*, mokt-guest-*) и только сирот — живой Chrome другого
-// ir-capture (у него родитель жив) не трогаем
 function sweepOrphans(profileDir) {
   if (process.platform === 'win32') return 0
   let list = ''
@@ -146,7 +84,7 @@ function sweepOrphans(profileDir) {
     const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/)
     if (!m || m[2] !== '1' || /Helper|--type=/.test(m[3]) || !/(Chrome|Chromium|chrome)/.test(m[3])) continue
     const d = (m[3].match(/--user-data-dir=(\S+)/) || [])[1]
-    if (d && ours(d)) { try { process.kill(+m[1], 'SIGTERM'); n++ } catch (_e) { /* уже закрыт */ } }
+    if (d && ours(d)) { try { process.kill(+m[1], 'SIGTERM'); n++ } catch (_e) {  } }
   }
   if (n) console.error('ir-capture: closed orphaned Chrome processes from earlier runs: ' + n)
   return n
@@ -155,13 +93,9 @@ async function launch(visible) {
   const dir = PROFILE ? path.resolve(PROFILE.replace(/^~(?=\/)/, os.homedir())) : fs.mkdtempSync(path.join(os.tmpdir(), 'ir-capture-'))
   fs.mkdirSync(dir, { recursive: true })
   const portFile = path.join(dir, 'DevToolsActivePort')
-  if (sweepOrphans(PROFILE && dir)) await sleep(800)   // профиль освобождается не сразу
-  fs.rmSync(portFile, { force: true })   // от прошлого запуска с тем же профилем — порт уже чужой
-  // без связки ключей macOS: иначе каждый новый Chrome спрашивает «Chrome Safe Storage» в Keychain (окно с паролем).
-  // Куки профиля шифруются своим ключом — вход сохраняется, пока Chrome запускается с этими флагами
+  if (sweepOrphans(PROFILE && dir)) await sleep(800)
+  fs.rmSync(portFile, { force: true })
   const args = ['--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--use-mock-keychain', '--password-store=basic']
-  // размер окна — сразу при запуске: без него Chrome без окна живёт в 756×469, и между командами (после сброса
-  // viewport команды) сайт перестраивается под узкое окно — панели прячутся, @N теряются (замер mokt-bench, B1)
   const [ww, wh] = (process.env.MOKT_WINDOW || '1440x900').split(/[x×,]/).map(Number)
   args.push('--window-size=' + (ww || 1440) + ',' + (wh || 900))
   if (!visible) args.push('--headless=new', '--hide-scrollbars')
@@ -188,7 +122,6 @@ function connect(url) {
     if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.error ? w.rej(new Error(m.error.message)) : w.res(m.result) }
     else if (m.method) for (const h of handlers) h(m)
   }
-  // тайм-аут на каждую команду: зависшая вкладка не должна подвешивать очередь постоянного режима
   const send = (method, params = {}, ms = 60000) => new Promise((res, rej) => {
     const i = ++id
     const timer = setTimeout(() => { wait.delete(i); rej(new Error(method + ': no response in ' + ms / 1000 + ' s')) }, ms)
@@ -200,14 +133,11 @@ function connect(url) {
   return new Promise((res) => { ws.onopen = () => res(c) })
 }
 
-// ── страница
 async function evaluate(cdp, expr) {
   const r = await cdp.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })
   if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text)
   return r.result.value
 }
-// выражение в REPL-режиме (let/const заново, await сверху). Промис, который вернуло выражение, REPL не
-// ждёт и отдаёт сам Promise ({} по значению) — дожидаемся отдельно; Error в итоге — ошибка
 async function evalRepl(cdp, expression) {
   const err = (x) => new Error((x.exceptionDetails.exception && x.exceptionDetails.exception.description) || x.exceptionDetails.text)
   const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: false, awaitPromise: true, replMode: true })
@@ -225,15 +155,14 @@ async function goto(cdp, url) {
   const loaded = new Promise((res) => { h = (m) => { if (m.method === 'Page.loadEventFired') res() }; cdp.on(h) })
   await cdp.send('Page.navigate', { url })
   await Promise.race([loaded, sleep(20000)])
-  cdp.off(h)   // соединение живёт между командами — обработчики не копим
+  cdp.off(h)
   await settle(cdp)
 }
 async function settle(cdp) {
   await evaluate(cdp, 'document.fonts ? document.fonts.ready.then(() => 1) : 1')
-  await sleep(350)   // анимации появления
+  await sleep(350)
 }
 const q = (sel) => JSON.stringify(sel)
-// первое видимое совпадение селектора (как в расширении): первым часто стоит скрытый двойник
 const FIRST_VISIBLE = (sel) => '[...document.querySelectorAll(' + q(sel) + ')].find((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 })'
 async function waitFor(cdp, sel, ms = 8000) {
   for (let t = 0; t < ms; t += 100) {
@@ -247,11 +176,8 @@ async function center(cdp, sel) {
   return evaluate(cdp, '(() => { const e = ' + FIRST_VISIBLE(sel) + '; e.scrollIntoView({ block: "center", inline: "center" }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()')
 }
 async function mouse(cdp, type, p) { await cdp.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }) }
-// элемент по тексту или селектору с ожиданием (extension/src/page.js, moktCenter)
-// код page.js — внутри функции: на верхнем уровне второй вызов споткнулся бы о повторный const
 const pageCall = (cdp, expr) => evaluate(cdp, '(() => {\n' + PAGE_JS + '\nreturn ' + expr + '\n})()')
 const centerBy = (cdp, spec, ms) => pageCall(cdp, 'moktCenter(' + JSON.stringify(spec) + ', ' + (+ms || 0) + ')')
-// клавиша для Input.dispatchKeyEvent: "Enter", "a", "Control+a", "Shift+Tab" (как keyEvents в background.js)
 function keyEvents(spec) {
   const parts = String(spec).split('+'); let key = parts.pop() || '+'
   const MOD = { Alt: 1, Option: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Command: 4, Shift: 8 }
@@ -266,7 +192,6 @@ function keyEvents(spec) {
   const base = { key, code, windowsVirtualKeyCode: kc, nativeVirtualKeyCode: kc, modifiers }
   return [Object.assign({ type: text ? 'keyDown' : 'rawKeyDown' }, base, text ? { text, unmodifiedText: text } : {}), Object.assign({ type: 'keyUp' }, base)]
 }
-// куда вводить (как typeTarget в extension/src/agent.js): { x, y, kind: field | editor } или { error }
 const TYPE_TARGET_JS = (sel) => `(() => { const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 }
   const NOT = /^(checkbox|radio|button|submit|reset|file|image|range|color|hidden)$/
   const isField = (x) => x instanceof HTMLTextAreaElement || (x instanceof HTMLInputElement && !NOT.test(x.type))
@@ -275,7 +200,6 @@ const TYPE_TARGET_JS = (sel) => `(() => { const vis = (e) => { const r = e.getBo
   if (!e) return { error: 'type: ' + ${JSON.stringify(JSON.stringify(sel))} + ' is not a text field and has none inside (input, textarea or contenteditable)' }
   e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect()
   return { x: r.left + r.width / 2, y: r.top + r.height / 2, kind: isField(e) ? 'field' : 'editor' } })()`
-// принял ли сайт текст (как TYPED_JS в background.js)
 const TYPED_JS = (text) => `(() => { const t = ${JSON.stringify(text)}; if (!t) return ''
   let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement
   if (!e || e === document.body) return 'type: no field has focus after typing — the text may have gone nowhere'
@@ -290,7 +214,6 @@ async function step(cdp, s) {
   else if (s.wait !== undefined && typeof s.wait === 'object') { await centerBy(cdp, s.wait, s.wait.timeout || 10000) }
   else if (s.hover) { await mouse(cdp, 'mouseMoved', await center(cdp, s.hover)) }
   else if (s.type) {
-    // поле: сам элемент или поле внутри (селектор часто попадает в обёртку редактора); обычное поле — текст заменяется
     await waitFor(cdp, s.type)
     const p = await evaluate(cdp, TYPE_TARGET_JS(s.type))
     if (p.error) throw new Error(p.error)
@@ -308,26 +231,20 @@ async function step(cdp, s) {
   else if (s.width || s.height) {
     const [vw, vh] = await evaluate(cdp, '[innerWidth, innerHeight]')
     cdp.metrics = { width: s.width || vw, height: s.height || vh, deviceScaleFactor: s.dpr || 1, mobile: false }
-    if (!(await setMetrics(cdp, cdp.metrics))) return   // размер тот же — ни перестановки, ни паузы
+    if (!(await setMetrics(cdp, cdp.metrics))) return
   }
   else if (s.freeze !== undefined) {
-    // свой Chrome: мышь человека не уходит и окно не теряет фокус, держать нужно только движение —
-    // анимации на паузу и фокус для :focus. Действует до конца команды (сессия отладчика своя у команды)
     cdp.frozen = !!s.freeze
     if (s.freeze) { await cdp.send('Animation.enable').catch(() => {}); await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 }).catch(() => {}); await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {}) }
-    else await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }).catch(() => {})   // фокус остаётся: на нём держится отрисовка (tabConn)
+    else await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }).catch(() => {})
   }
-  else if (s.hide) { return }   // список «убрать из файла» для /page
+  else if (s.hide) { return }
   else if (s.wait !== undefined) { if (typeof s.wait === 'number') await sleep(s.wait); else await waitFor(cdp, s.wait) }
   else throw new Error('unknown step ' + JSON.stringify(s))
-  // пауза — после ввода и размера окна (страница отвечает на них не сразу). После eval, expect и wait ждать нечего:
-  // раньше 250 мс были после каждого шага, и act из восьми служебных шагов спал ≈2 с впустую (бенчмарк B4)
   const quick = s.eval || s.expect || s.wait !== undefined || s.reveal
   await sleep(s.pause ?? (quick ? 0 : 250))
 }
 
-// Картинки с чужих доменов: страница зовёт привязку, Node качает (без CORS, с куками страницы),
-// ответ возвращается в страницу; там байты пересобираются в PNG тем же путём, что в плагине
 const FETCH_PRELUDE = `(() => {
   const pending = new Map(); let seq = 0
   window.__irFetchDone = (id, b64, type) => { const p = pending.get(id); pending.delete(id); p && p(b64 ? { b64, type } : null) }
@@ -335,7 +252,6 @@ const FETCH_PRELUDE = `(() => {
     const r = await new Promise((res) => { const id = ++seq; pending.set(id, res); window.irFetch(JSON.stringify({ id, url })) })
     if (!r) return null
     const bin = atob(r.b64), raw = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i)
-    // анимированная GIF — самым заполненным кадром, как в плагине (первый бывает пустым)
     const gif = window.__irGifBest && await window.__irGifBest(raw); if (gif) return gif
     let bmp; try { bmp = await createImageBitmap(new Blob([raw], { type: r.type })) } catch (_e) { const img = new Image(); img.src = 'data:' + (r.type || 'image/svg+xml') + ';base64,' + r.b64; await img.decode(); bmp = img }
     const W = bmp.naturalWidth || bmp.width, H = bmp.naturalHeight || bmp.height, k = Math.min(1, 4096 / Math.max(W, H, 1))
@@ -350,13 +266,11 @@ async function inject(cdp) {
   await evaluate(cdp, FETCH_PRELUDE)
 }
 
-// Снимок: дамп и файлы уходят из страницы в Node base64-строкой
 async function capture(cdp, sel) {
   await waitFor(cdp, sel)
   await inject(cdp)
   const r = await evaluate(cdp, `(async () => {
     const el = document.querySelector(${q(sel)})
-    // ленивые картинки вне экрана или в фоновой вкладке не грузятся — узлы 0×0 выпали бы из дампа
     const lazy = [...el.querySelectorAll('img')].filter((i) => i.loading === 'lazy' || !i.complete)
     for (const i of lazy) i.loading = 'eager'
     await Promise.race([Promise.all(lazy.map((i) => i.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 5000))])
@@ -373,9 +287,6 @@ async function capture(cdp, sel) {
   return r
 }
 
-// Страница целиком (/page) через DevTools: шаги, снимок во вкладке, ресурсы качает Node с куками страницы
-// {"reveal": true} — после шагов размера окна, перед остальными: появления при прокрутке (page.js, moktReveal).
-// Не вставляем, если reveal: false или шаги уже докручивают сами. Общая для своего Chrome и моста (background.js)
 function withReveal(body) {
   const steps = body.steps || []
   if (body.reveal === false || steps.some((s) => s && (s.scroll === 'end' || s.reveal))) return steps
@@ -399,22 +310,20 @@ async function pageViaCdp(cdp, body) {
     return { type: r.headers.get('content-type') || '', b64: Buffer.from(await r.arrayBuffer()).toString('base64') }
   }, { version: VERSION, steps, evals: cdp.evals, assets: body.assets, assetsDir: body.assetsDir })
 }
-// Файл страницы: в указанный out; без него — ~/Downloads/mokt/, а не --out прошлого запуска моста
-// (тот мог стоять неделю для другого проекта — дамп уезжал туда незаметно), и об этом — warnings
 const DEFAULT_OUT = path.join(os.homedir(), 'Downloads', 'mokt')
 const tilde = (p) => p.replace(/^~(?=\/|$)/, os.homedir())
 function pageOut(body) {
   return path.resolve(body.out ? tilde(body.out) : path.join(DEFAULT_OUT, '_src-' + safeName(body.name || 'page') + '.html'))
 }
-// снимок серии: _src-<страница>-<снимок>.html рядом с out страницы (out — файл .html или папка)
 function shotOut(body, shot) {
   const base = body.out ? tilde(body.out) : null
   const dir = base ? (/\.html?$/i.test(base) ? path.dirname(base) : base) : DEFAULT_OUT
   const page = base && /\.html?$/i.test(base) ? path.basename(base).replace(/\.html?$/i, '').replace(/^_src-/, '') : safeName(body.name || 'page')
   return path.resolve(dir, '_src-' + page + '-' + safeName(shot) + '.html')
 }
-// Заглушка защиты от ботов (Cloudflare 1015 и т. п.) — не поверх хорошего дампа, а в _blocked/
 function writePage(body, got, ms) {
+  const svg = fixSpriteIds(got.html)
+  got = Object.assign({}, got, { html: svg.html })
   let file = pageOut(body)
   if (got.report.blocked) file = path.join(path.dirname(file), '_blocked', path.basename(file))
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -425,20 +334,17 @@ function writePage(body, got, ms) {
     for (const f of got.files) fs.writeFileSync(path.join(dir, f.name), Buffer.from(f.b64, 'base64'))
   }
   const files = got.files ? got.files.reduce((n, f) => n + Math.floor(f.b64.length * 3 / 4), 0) : 0
-  // запросы сайта за сценарий ("network": true) — рядом: _src-<имя>.network.json
   let network = null
   if (got.network) { network = file.replace(/\.html?$/i, '') + '.network.json'; fs.writeFileSync(network, JSON.stringify(got.network, null, 1) + '\n') }
   const warnings = [...(got.report.warnings || [])]
   if (!body.out) warnings.push('out not given — file saved to ' + file)
-  return Object.assign({ path: file, bytes: Buffer.byteLength(got.html) }, files ? { assetsBytes: files } : {}, got.report, network ? { network, requests: got.network.length } : {}, { warnings, ms })
+  if (svg.clash) warnings.push('SVG sprite files share ids (' + svg.clash.slice(0, 5).join(', ') + ') — icons may show the wrong picture: open the page with open, then page with tab')
+  return Object.assign({ path: file, bytes: Buffer.byteLength(got.html) }, files ? { assetsBytes: files } : {}, got.report, svg.renamed ? { svgIds: svg.renamed + ' ids renamed in ' + svg.sprites + ' SVG sprites' } : {}, network ? { network, requests: got.network.length } : {}, { warnings, ms })
 }
-// пути «<старая папка>/файл» в HTML и CSS → «<новая папка>/файл»; только как начало пути (после кавычки,
-// скобки url(, пробела или запятой srcset), чтобы не задеть такое же имя внутри чужого адреса
 function moveAssetsDir(html, from, to) {
   const esc = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return html.replace(new RegExp('(^|["\'(\\s,=])' + esc + '/', 'g'), '$1' + to + '/')
 }
-// папка ресурсов для assets: "files" — рядом с файлом: _src-surf-maps.html → _src-surf-maps_files/
 const withAssetsDir = (body) => body.assets === 'files' ? Object.assign({}, body, { assetsDir: path.basename(pageOut(body)).replace(/\.html?$/i, '') + '_files' }) : body
 const EVAL_MAX = 50 * 1024 * 1024
 function evalOut(v) {
@@ -447,7 +353,6 @@ function evalOut(v) {
   return v === undefined ? null : v
 }
 
-// zip без сжатия — тот же формат, что у плагина (он его и читает)
 function crcTable() { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0 } return t }
 const CRC = crcTable()
 function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0 }
@@ -465,26 +370,18 @@ function zip(files) {
   return Buffer.concat([...parts, ...central, end])
 }
 
-// Разведка: что на странице открывает попапы и что уже открыто — агенту для сценария
 const SCAN_JS = fs.readFileSync(path.join(__dirname, 'lib/scan.js'), 'utf8') + '\nirScan()'
 
-// Соединение с вкладкой держится между командами своего Chrome: новое на каждую команду (подключение, Page/Runtime/
-// Network.enable, привязка) на тяжёлой странице — 3D-плеер, главный поток занят — стоило 0,8–5 с на вызов (бенчмарк B4).
-// Состояние команды (evals, metrics, frozen) сбрасывается в начале каждой
 const conns = new Map()
 async function tabConn(t) {
   let c = conns.get(t.id)
   if (!c || c.closed) {
     c = await openTab(t.webSocketDebuggerUrl); conns.set(t.id, c)
-    // эмуляция фокуса живёт, пока открыто соединение: фоновая вкладка рисуется и не тормозит таймеры, вперёд не выходит
     await c.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
   }
   c.evals = undefined; c.metrics = null; c.frozen = false
   return c
 }
-// Размер окна вкладки своего Chrome держится между командами (как viewport за вкладкой в MCP) и ставится, только
-// если поменялся. Раньше каждая команда ставила 1800 и в конце сбрасывала на 1440 (outline — ещё и с плотностью 2):
-// 3D-плеер на каждый рывок перестраивал сцену, act шёл 2–5 с. true — размер поменялся
 async function setMetrics(cdp, m) {
   const key = JSON.stringify(m)
   if (cdp.appliedMetrics === key) return false
@@ -493,7 +390,6 @@ async function setMetrics(cdp, m) {
 }
 function dropConn(id) { const c = conns.get(id); conns.delete(id); if (c) c.close() }
 
-// Вкладка: соединение + привязка irFetch для картинок с чужих доменов
 async function openTab(wsUrl) {
   const cdp = await connect(wsUrl)
   await cdp.send('Page.enable'); await cdp.send('Runtime.enable'); await cdp.send('Network.enable')
@@ -512,7 +408,6 @@ async function openTab(wsUrl) {
   return cdp
 }
 
-// Снимок состояния на диск: dump.txt, figma-assets/, shot.png, warnings.txt и <name>.zip
 function writeState(out, name, r, shotB64, rect, ms) {
   const dir = path.join(out, name), assets = path.join(dir, 'figma-assets')
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(assets, { recursive: true })
@@ -531,7 +426,6 @@ function writeState(out, name, r, shotB64, rect, ms) {
 }
 const safeName = (n) => String(n || 'state').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 60) || 'state'
 
-// Состояния → папки; без url у плана и состояния — снимается страница как есть
 async function runStates(cdp, plan, out, log) {
   fs.mkdirSync(out, { recursive: true })
   const index = []
@@ -573,13 +467,11 @@ async function once() {
   }
 }
 
-// ── WebSocket-сервер без зависимостей: только то, что нужно мосту с расширением
 function wsAccept(req, socket, onMessage, onClose) {
   const key = req.headers['sec-websocket-key']
   const accept = require('crypto').createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
   socket.setNoDelay(true)
-  // кадры копим списком и склеиваем один раз, когда пришёл целиком: ответ /page бывает в десятки МБ
   let bufs = [], have = 0, parts = []
   const frame = (op, data) => {
     const len = data.length
@@ -616,26 +508,20 @@ function wsAccept(req, socket, onMessage, onClose) {
   return { send: (text) => frame(1, Buffer.from(text)), close: () => socket.end() }
 }
 
-// ── постоянный режим: свой Chrome (--serve) или мост к расширению Mokt (--bridge); команды по HTTP
 async function serve() {
   const http = require('http')
   let chrome = BRIDGE_MODE ? null : await launch(!HEADLESS)
   let busy = Promise.resolve()
-  // Без работы — закрыться. ir-capture общий для всех сессий агента и переживает их: раньше он и его Chrome жили, пока
-  // человек не перезагрузит компьютер (страница с анимацией в фоне — десятки процентов ЦП). Работа — команда по HTTP
-  // или смена вкладок в окне (человек сам ходит по сайтам в окне своего Chrome). mokt-mcp запустит заново по первой
-  // команде; вход на сайты в профиле сохраняется, закрываются только вкладки. --idle-exit <мин>, 0 — не закрываться
   const IDLE_MIN = IDLE_FLAG !== null ? +IDLE_FLAG : +(process.env.MOKT_IDLE_EXIT || 20)
   let lastWork = Date.now(), tabsSeen = '', inflight = 0
   const touch = () => { lastWork = Date.now() }
   if (!BATCH && !BRIDGE_MODE && IDLE_MIN > 0) setInterval(async () => {
-    if (inflight) return touch()   // долгая команда (серия страниц) идёт — это работа
-    if (chrome && chrome.alive()) { try { const t = JSON.stringify((await pages(chrome.port)).map((p) => p.url)); if (t !== tabsSeen) { tabsSeen = t; touch() } } catch (_e) { /* Chrome занят */ } }
+    if (inflight) return touch()
+    if (chrome && chrome.alive()) { try { const t = JSON.stringify((await pages(chrome.port)).map((p) => p.url)); if (t !== tabsSeen) { tabsSeen = t; touch() } } catch (_e) {  } }
     if (Date.now() - lastWork > IDLE_MIN * 60000) { say('idle for ' + IDLE_MIN + ' min — shutting down (Chrome too); the next Mokt command starts it again'); if (chrome) chrome.proc.kill(); process.exit(0) }
   }, Math.min(60000, IDLE_MIN * 60000 / 4)).unref()
   const say = (t) => console.log(new Date().toTimeString().slice(0, 8) + ' ' + t)
 
-  // расширение: одно соединение, запросы по id
   let ext = null, seq = 0, extVersion = ''
   const waiting = new Map()
   function extCall(route, body, ms = 300000) {
@@ -647,10 +533,8 @@ async function serve() {
       ext.send(JSON.stringify({ id, route, body }))
     })
   }
-  setInterval(() => { if (ext) ext.send('{"type":"ping"}') }, 20000)   // держит фон расширения живым
+  setInterval(() => { if (ext) ext.send('{"type":"ping"}') }, 20000)
 
-  // вкладка: по id (устойчиво — адрес сайт меняет сам: лента переписывает его на текущий клип) или по
-  // куску адреса (запасной путь); без них — первая
   async function tab(want, fresh, id) {
     if (!chrome.alive()) { say('Chrome was closed — starting it again'); chrome = await launch(!HEADLESS) }
     if (fresh) {
@@ -664,14 +548,11 @@ async function serve() {
   }
   async function viaChrome(route, body) {
     if (route === '/tabs') return (await pages(chrome.port)).map((p) => ({ id: p.id, url: p.url, title: p.title }))
-    // новая вкладка с адресом — остаётся открытой, дальше по tabId; /close — закрыть
     if (route === '/open') {
       const { t } = await tab(null, true)
       const cdp = await tabConn(t)
       await goto(cdp, body.url); return { tabId: t.id, url: await evaluate(cdp, 'location.href') }
     }
-    // заморозка отдельной командой — только в мосте (Chrome человека): здесь мышь не уходит, а держать движение
-    // можно только внутри одной команды — шагом {"freeze": true}
     if (route === '/freeze') return { on: !!body.on, note: 'Mokt\'s own Chrome: a separate freeze is not needed and does not persist between commands — put {"freeze": true} in the steps of the command that captures (animations pause)' }
     if (route === '/close') {
       const { t } = await tab(body.tab, false, body.tabId)
@@ -679,30 +560,21 @@ async function serve() {
       await fetch('http://127.0.0.1:' + chrome.port + '/json/close/' + t.id).catch(() => {})
       return { closed: t.id }
     }
-    // сценарий с адресом — в отдельной вкладке, чтобы не сбить то, что открыто у пользователя
     const scenario = (route === '/capture' && body.states && body.url) || (route === '/page' && body.url)
     const { t, fresh } = await tab(body.tab, scenario, body.tabId)
     const cdp = await tabConn(t)
     const back = fresh ? (await pages(chrome.port)).find((p) => p.id !== t.id) : null
-    // Фоновой вкладке Chrome не даёт кадров и будит таймеры раз в секунду — setTimeout(300) у сайта срабатывал почти
-    // через секунду, act не дожидался панели, а интерфейс на rAF (3D-плеер) мог не дорисоваться. Раньше вкладку выводили
-    // вперёд (Page.bringToFront), и окно своего Chrome всплывало над всеми. Теперь эмуляция фокуса на соединении
-    // (tabConn): для страницы вкладка видима и в фокусе, кадры и таймеры как у передней, окно на месте
     try {
       if (body.width) await setMetrics(cdp, { width: body.width, height: body.height || 900, deviceScaleFactor: body.dpr || 1, mobile: false })
       if (route === '/goto') { await goto(cdp, body.url); return { url: await evaluate(cdp, 'location.href') } }
       if (route === '/eval') return evalOut(await evalRepl(cdp, body.js || body.eval || ''))
-      // шаги без снимка: клики, ожидания, проверки — для run в mokt-mcp
       if (route === '/steps') {
         if (body.url) await goto(cdp, body.url)
-        // trace — время каждого шага в мс (act пишет его в журнал MCP): где тормозит на тяжёлой странице
         const trace = []
         for (const s of body.steps || []) { const t0 = Date.now(); await step(cdp, s); trace.push(Date.now() - t0) }
-        if (body.settle !== false) await settle(cdp)   // act ждёт эффект сам — шрифты и 350 мс ему не нужны
+        if (body.settle !== false) await settle(cdp)
         return { url: await evaluate(cdp, 'location.href'), title: await evaluate(cdp, 'document.title'), evals: cdp.evals, trace, warnings: cdp.warnings }
       }
-      // «до» и «после» нашего CSS одной командой с одного кадра (см. /try в background.js): анимации на паузе,
-      // пара кадров переснимается, если между ними DOM менялся
       if (route === '/try') {
         if (body.url) await goto(cdp, body.url)
         for (const s of body.steps || []) await step(cdp, s)
@@ -726,8 +598,6 @@ async function serve() {
           return r
         } finally { await evaluate(cdp, 'window.__mgTry && window.__mgTry.done(), window.__mgShotUndo && window.__mgShotUndo()').catch(() => {}) }
       }
-      // PNG: шаги → prep (JS от mokt-mcp: прячет закреплённое, считает вырез и рамки блоков) → кадр.
-      // Вырез — в CSS-пикселях документа; плотность — из размера окна (шаг dpr) или scale
       if (route === '/shot') {
         if (body.url) await goto(cdp, body.url)
         for (const s of body.steps || []) await step(cdp, s)
@@ -758,28 +628,22 @@ async function serve() {
       }
       throw new Error('unknown command: ' + route)
     } finally {
-      // заморозка шагом действует до конца команды — соединение теперь живёт дольше, снимаем явно
       if (cdp.frozen) await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }).catch(() => {})
       if (fresh) dropConn(t.id)
       if (fresh) {
         await fetch('http://127.0.0.1:' + chrome.port + '/json/close/' + t.id).catch(() => {})
-        if (back) await fetch('http://127.0.0.1:' + chrome.port + '/json/activate/' + back.id).catch(() => {})   // вернуть пользователю его вкладку
+        if (back) await fetch('http://127.0.0.1:' + chrome.port + '/json/activate/' + back.id).catch(() => {})
       }
     }
   }
   async function viaExtension(route, body) {
     const t0 = Date.now()
-    if (route === '/page') body = withAssetsDir(body)   // и путь проверяем до съёмки
-    // /page: прокрутка до конца до минуты + сотни ресурсов — даём 15 минут
+    if (route === '/page') body = withAssetsDir(body)
     const r = await extCall(route, body, route === '/page' ? 900000 : undefined)
     if (route === '/page' && r.shots) {
-      // серия одной загрузки: файл на снимок, упавший — ok:false с причиной
       const shots = r.shots.map((sh) => {
         if (!sh.ok) { say('/page · ' + sh.name + ' · ERROR: ' + sh.error); return { name: sh.name, ok: false, error: sh.error, ms: sh.ms } }
         const b = Object.assign({}, body, { out: shotOut(body, sh.name) })
-        // папка ресурсов — своя у каждого снимка (_src-<страница>-<снимок>_files/), а расширение собрало
-        // HTML с путями в папку страницы: пути переписываем под настоящую папку, иначе файл без шрифтов
-        // и картинок (было: в HTML bhop-robo_files/, на диске _src-bhop-robo-1-maps_files/)
         if (body.assets === 'files') {
           b.assetsDir = path.basename(b.out).replace(/\.html?$/i, '') + '_files'
           if (sh.got.files && body.assetsDir !== b.assetsDir) sh.got.html = moveAssetsDir(sh.got.html, body.assetsDir, b.assetsDir)
@@ -798,7 +662,6 @@ async function serve() {
     }
     if (route === '/eval') return evalOut(r)
     if (route === '/duo') {
-      // дуо: папка <out>/<name>/ — screen, background, background-clean, modal, layout.json
       const dir = path.resolve(body.out ? tilde(body.out) : DEFAULT_OUT, safeName(body.name || 'duo'))
       fs.mkdirSync(dir, { recursive: true })
       for (const f in r.files) fs.writeFileSync(path.join(dir, f), Buffer.from(r.files[f], 'base64'))
@@ -818,24 +681,15 @@ async function serve() {
   }
   async function handle(route, body) {
     if (route === '/stop') { setTimeout(() => { if (chrome) chrome.proc.kill(); process.exit(0) }, 100); return 'stopped' }
-    // режим — для mokt-mcp: мост или свой Chrome (по вкладкам не угадать — у моста их может не быть)
-    // pid, argv, cwd — чтобы mokt-mcp мог перезапустить этот процесс с теми же параметрами
     if (route === '/info') return { mode: BRIDGE_MODE ? 'bridge' : 'serve', version: VERSION, extension: BRIDGE_MODE ? (ext ? extVersion || 'connected' : null) : undefined, pid: process.pid, argv: process.argv.slice(1), cwd: process.cwd() }
     return BRIDGE_MODE ? viaExtension(route, body) : viaChrome(route, body)
   }
 
-  // Запросы со страниц браузера несут Origin; curl — нет, расширение — chrome-extension://.
-  // Всё остальное отклоняем: иначе любой открытый сайт мог бы командовать вкладками через localhost.
-  // Host проверяем против подмены DNS (rebinding).
-  // HTTP-команды — только не из браузера (curl, mokt-mcp). Браузер шлёт Origin или Sec-Fetch-*: страница сайта, а
-  // раньше и любое другое расширение (исключение для chrome-extension://) могли бы управлять мостом без ключа.
-  // Mokt по HTTP не ходит — только WebSocket /ext с ключом. Host — защита от DNS rebinding
   const trusted = (req) => {
     const h = req.headers
     const hostOk = new RegExp('^(127\\.0\\.0\\.1|localhost):' + PORT + '$').test(h.host || '')
-    return hostOk && !h.origin && !h['sec-fetch-site']   // Sec-Fetch-Mode не годится: fetch в Node шлёт его сам
+    return hostOk && !h.origin && !h['sec-fetch-site']
   }
-  // команды по очереди: две параллельные съёмки одной вкладки мешают друг другу
   const queued = (route, body) => { const p = busy.then(() => handle(route, body)); busy = p.catch(() => {}); return p }
   const server = http.createServer((req, res) => {
     const route = req.url.split('?')[0]
@@ -860,8 +714,6 @@ async function serve() {
       })()
     })
   })
-  // Расширение подключается только с ключом и сначала проверяет нас: hello{nonce} → auth{mac(srv:nonce),
-  // наш nonce} → auth{mac(ext:наш nonce)}. Команды идут только после того, как и оно доказало ключ
   server.on('upgrade', (req, socket) => {
     const o = req.headers.origin || ''
     if (req.url !== '/ext' || !o.startsWith('chrome-extension://') || !BRIDGE_MODE) { socket.destroy(); return }
@@ -901,15 +753,10 @@ async function serve() {
       await runBatch(queued)
     })().catch((e) => console.error('ir-capture:', e.message)).finally(() => { if (chrome) chrome.proc.kill(); process.exit(0) })
   })
-  // свой Chrome гасим при любом выходе: раньше только по Ctrl+C, а mokt-mcp и проверки останавливают ir-capture
-  // SIGTERM-ом — Chrome без окна оставался сиротой (у человека копились по 3 штуки, сотни МБ и проценты ЦП)
-  process.on('exit', () => { if (chrome) try { chrome.proc.kill() } catch (_e) { /* уже закрыт */ } })
+  process.on('exit', () => { if (chrome) try { chrome.proc.kill() } catch (_e) {  } })
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { if (chrome) chrome.proc.kill(); process.exit(0) })
 }
 
-// ── пакетный снимок страниц: pages.json → _src-<name>.html + pages-report.json
-// Пауза между страницами: без неё Cloudflare отдаёт 1015 после ~8 страниц, и бан ложится на IP
-// пользователя. Заглушка вместо страницы — стоп пакета, остальные в отчёте как skipped
 async function runBatch(call) {
   const out = path.resolve(OUT), list = Array.isArray(BATCH) ? BATCH : BATCH.pages
   if (!Array.isArray(list)) throw new Error('pages.json: expected an array of { name, url, steps } or { pause, assets, pages: [...] }')
@@ -927,7 +774,6 @@ async function runBatch(call) {
       const body = Object.assign({}, common.assets ? { assets: common.assets } : {}, common.network ? { network: common.network } : {}, p, { name, steps: p.steps || [], out: path.join(out, '_src-' + name + '.html') })
       delete body.pages; delete body.pause
       if (p.shots) {
-        // серия снимков одной загрузки: файл на снимок, паузы между снимками не нужны
         const r = await call('/page', body)
         for (const sh of r.shots) {
           report.push(Object.assign({ page: name }, sh))
@@ -951,7 +797,6 @@ async function runBatch(call) {
   console.log('report: ' + path.join(out, 'pages-report.json'))
   return report
 }
-// мост уже запущен на порту — пакет идёт через него
 async function batchViaRunning() {
   try { await fetch('http://127.0.0.1:' + PORT + '/tabs', { signal: AbortSignal.timeout(3000) }) } catch (_e) { return false }
   console.log('ir-capture is already running on ' + PORT + ' — running the batch through it')

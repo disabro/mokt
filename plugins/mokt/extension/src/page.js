@@ -1,23 +1,13 @@
-// ── Mokt: страница целиком одним HTML-файлом (команда /page).
-// Работает в самой вкладке: снимает DOM как есть (после JS, с открытыми вкладками и значениями
-// полей) и CSS целиком из CSSOM — с правилами, которые styled-components вставил через insertRule
-// и которых нет в тексте <style>. Ничего не режет: правило в файле есть, даже если сейчас не действует.
-// Внешние ресурсы не качает — вместо адреса ставит метку \uE000N\uE001, список адресов отдаёт
-// наружу. Метки заменяет на data-URI сборщик (extension/page-assemble.js): в расширении — фон
-// в обход CORS, в ir-capture --serve — Node с куками страницы.
-// Самодостаточна: ir-capture вставляет её исходник в страницу как есть.
 async function moktPage(opts) {
   opts = opts || {}
   const res = [], seen = new Map(), warnings = []
-  // ресурс → метка; kind: data — в data-URI, css — чужой лист (текст качается и вшивается),
-  // sprite — внешний SVG для <use> (вставляется в начало body, ссылка становится #id)
   const tok = (url, kind) => {
     const k = kind + ' ' + url
     if (!seen.has(k)) { seen.set(k, res.length); res.push({ url, kind }) }
     return '\uE000' + seen.get(k) + '\uE001'
   }
   const abs = (u, base) => { try { return new URL(u, base || document.baseURI).href } catch (_e) { return null } }
-  const blobs = new Map()   // blob: живут только в этой вкладке — читаем здесь же
+  const blobs = new Map()
   const toData = (u, base) => {
     if (!u) return u
     u = u.trim()
@@ -26,7 +16,6 @@ async function moktPage(opts) {
     const a = abs(u, base)
     return a && /^https?:/i.test(a) ? tok(a, 'data') : u
   }
-  // url(...) в CSS: адрес относительно листа, в котором правило написано
   const URL_RE = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)\s'"]*))\s*\)/g
   const cssUrls = (text, base) => text.replace(URL_RE, (m, a, b, c) => {
     const u = (a !== undefined ? a : b !== undefined ? b : c).replace(/\\(["'\\])/g, '$1')
@@ -34,11 +23,10 @@ async function moktPage(opts) {
     const r = toData(u, base)
     return r === u ? m : 'url("' + r + '")'
   })
-  // CSS из CSSOM; @import — содержимым импортированного листа (адреса — от его href)
   let ruleCount = 0
   const cssOf = (sheet, top) => {
     let rules
-    try { rules = sheet.cssRules } catch (_e) { return null }   // чужой домен без CORS
+    try { rules = sheet.cssRules } catch (_e) { return null }
     if (!rules) return null
     if (top) ruleCount += rules.length
     const base = sheet.href || document.baseURI, out = []
@@ -57,7 +45,6 @@ async function moktPage(opts) {
   }
   const styleText = (css) => '\n' + css.replace(/<\/(style)/gi, '<\\/$1') + '\n'
 
-  // blob:-картинки — сразу в data-URI, снаружи их не скачать
   for (const img of document.images) {
     const u = img.currentSrc || img.src
     if (/^blob:/i.test(u) && !blobs.has(u)) {
@@ -68,7 +55,6 @@ async function moktPage(opts) {
     }
   }
 
-  // Узлы «убрать из дампа» (шаги hide) и слои расширений вне <body>
   const drop = new Set()
   for (const sel of opts.hide || []) {
     let n = 0
@@ -78,13 +64,11 @@ async function moktPage(opts) {
   for (const e of document.documentElement.children) if (e !== document.head && e !== document.body) drop.add(e)
   for (const id of ['mokt-host', 'figma-ir-host', 'mokt-shot', 'mokt-freeze']) { const e = document.getElementById(id); if (e) drop.add(e) }
 
-  // Клон и оригинал сразу после клонирования совпадают по порядку узлов — идём парами
   const root = document.documentElement, clone = root.cloneNode(true)
   const src = [root, ...root.querySelectorAll('*')], dst = [clone, ...clone.querySelectorAll('*')]
   const pair = new Map()
   for (let i = 0; i < src.length; i++) pair.set(src[i], dst[i])
 
-  // листы: каждый <style>/<link> — на месте, текстом всех правил из CSSOM (документа и каждого shadow root)
   let sheets = 0, foreign = 0
   const replaced = new Set()
   const swapSheets = (list) => { for (const sheet of list) {
@@ -97,7 +81,7 @@ async function moktPage(opts) {
     const css = cssOf(sheet, true)
     if (css === null) {
       if (!sheet.href) continue
-      st.textContent = tok(sheet.href, 'css')   // лист с чужого домена: текст скачает сборщик
+      st.textContent = tok(sheet.href, 'css')
       foreign++
     } else st.textContent = styleText(css)
     st.setAttribute('data-mokt-css', sheet.href ? 'link' : 'style')
@@ -106,8 +90,6 @@ async function moktPage(opts) {
     sheets++
   } }
   swapSheets(document.styleSheets)
-  // constructable stylesheets (adoptedStyleSheets) — <style> в конец <head> документа или шаблона shadow root:
-  // в каскаде они идут после своих листов. Один лист у Lit делят все экземпляры компонента — текст считаем раз
   let adopted = 0
   const adoptedCss = new Map()
   const adoptInto = (list, into) => {
@@ -128,10 +110,6 @@ async function moktPage(opts) {
   const kill = []
   let shadows = 0, frames = 0, media = 0, canvases = 0, topLayer = 0, held = 0, scrolled = 0
   const defined = new Set()
-  // Открытый shadow root → declarative shadow DOM: <template shadowrootmode="open"> первым ребёнком хоста.
-  // Браузер разворачивает его при разборе файла, без скриптов. cloneNode корни не копирует — клонируем
-  // содержимое сами и проходим его тем же кодом (листы, картинки, вложенные корни). Закрытый корень
-  // со страницы не прочитать (shadowRoot === null) — его ловит сверка потерь
   const shadowInto = (sr, c) => {
     const t = document.createElement('template')
     t.setAttribute('shadowrootmode', 'open')
@@ -148,17 +126,14 @@ async function moktPage(opts) {
   }
   const fix = (o, c) => {
     if (drop.has(o)) { kill.push(c); return }
-    if (replaced.has(o)) return   // уже заменён на <style> со всеми правилами
+    if (replaced.has(o)) return
     if (o.shadowRoot) shadowInto(o.shadowRoot, c)
     const tag = o.localName
-    // свой элемент, определённый на странице: в файле скриптов нет, и правила вида x-card:not(:defined) { display: none }
-    // спрятали бы его — пустое определение вернёт скрипт в конце файла
-    if (tag.includes('-') && !o.getAttribute('is')) { try { if (o.matches(':defined')) defined.add(tag) } catch (_e) { /* не элемент HTML */ } }
-    // скрипты и всё, что их грузит
+    if (tag.includes('-') && !o.getAttribute('is')) { try { if (o.matches(':defined')) defined.add(tag) } catch (_e) {  } }
     if (tag === 'script' || tag === 'noscript' || tag === 'base') { kill.push(c); return }
     if (tag === 'link') {
       const rel = (o.getAttribute('rel') || '').toLowerCase()
-      if (/\b(preload|modulepreload|prefetch|preconnect|dns-prefetch|prerender)\b/.test(rel) || /\bstylesheet\b/.test(rel)) { kill.push(c); return }   // лист не прочитан (не загрузился, выключен)
+      if (/\b(preload|modulepreload|prefetch|preconnect|dns-prefetch|prerender)\b/.test(rel) || /\bstylesheet\b/.test(rel)) { kill.push(c); return }
       if (/\bicon\b/.test(rel) && o.href) c.setAttribute('href', toData(o.href))
       else if (o.getAttribute('href')) c.setAttribute('href', o.href)
       c.removeAttribute('integrity')
@@ -167,27 +142,21 @@ async function moktPage(opts) {
       const eq = (o.getAttribute('http-equiv') || '').toLowerCase()
       if (eq === 'content-security-policy' || eq === 'refresh') { kill.push(c); return }
       if (/csrf|xsrf|token/i.test(o.getAttribute('name') || '')) c.setAttribute('content', '')
-      if ((o.getAttribute('charset') || '') && o.parentElement === document.head) { kill.push(c); return }   // свой charset — первым
+      if ((o.getAttribute('charset') || '') && o.parentElement === document.head) { kill.push(c); return }
     }
-    // обработчики, javascript:-ссылки, наши метки
     for (const a of [...c.attributes]) {
       const n = a.name.toLowerCase()
       if (n.startsWith('on') || n === 'nonce' || n.startsWith('data-mokt') || n === 'data-figma-ir') c.removeAttribute(a.name)
       else if ((n === 'href' || n === 'src' || n === 'action' || n === 'formaction' || n === 'xlink:href') && /^\s*javascript:/i.test(a.value)) c.removeAttribute(a.name)
     }
-    // прокрутка внутренних блоков (боковая колонка, лента, список) — в стенде их бы показало с начала.
-    // Позицию — в атрибут, вернёт крошечный скрипт в конце файла
     if ((o.scrollTop || o.scrollLeft) && o !== root && o !== document.body) { c.setAttribute('data-mokt-scroll', Math.round(o.scrollLeft) + ',' + Math.round(o.scrollTop)); scrolled++ }
     if (c.hasAttribute('style')) c.setAttribute('style', cssUrls(c.getAttribute('style'), document.baseURI))
     if (tag === 'style' && c.localName === 'style' && !o.sheet) c.textContent = styleText(cssUrls(o.textContent, document.baseURI))
-    // картинки — на месте, в src; выбранный браузером вариант из srcset
     if (tag === 'img') {
       let u = o.currentSrc || o.src
       if (!u && o.srcset) u = abs(o.srcset.split(',')[0].trim().split(/\s+/)[0])
       if (u) c.setAttribute('src', toData(u))
       c.removeAttribute('srcset'); c.removeAttribute('sizes')
-      // в стенде скриптов нет: ленивая картинка за краем (лента логотипов уезжает вбок, слайд карусели) так и
-      // не загрузилась бы — на сайте её подгружало движение. Файл локальный, грузим сразу
       if (c.getAttribute('loading') === 'lazy') c.removeAttribute('loading')
     }
     if (tag === 'source' && o.parentElement && o.parentElement.localName === 'picture') { kill.push(c); return }
@@ -208,7 +177,6 @@ async function moktPage(opts) {
       try {
         const img = document.createElement('img')
         for (const a of c.attributes) img.setAttribute(a.name, a.value)
-        // кадр с экрана (WebGL без preserveDrawingBuffer — toDataURL пустой), его кладёт мост перед снимком
         img.setAttribute('src', o.getAttribute('data-mokt-shot') || o.toDataURL('image/png'))
         if (!img.style.width) img.style.width = o.getBoundingClientRect().width + 'px'
         if (!img.style.height) img.style.height = o.getBoundingClientRect().height + 'px'
@@ -216,7 +184,6 @@ async function moktPage(opts) {
         canvases++
       } catch (_e) { warnings.push('canvas could not be read (an image from another domain)') }
     }
-    // SVG: <image> — в data-URI, внешний <use> — спрайт в начало body, ссылка #id
     if (tag === 'image' || tag === 'feImage') {
       for (const n of ['href', 'xlink:href']) { const v = o.getAttribute(n); if (v) c.setAttribute(n, toData(v)) }
     }
@@ -228,13 +195,10 @@ async function moktPage(opts) {
         if (a) c.setAttribute(n, tok(a, 'sprite') + (h < 0 ? '' : v.slice(h)))
       }
     }
-    // ссылки — абсолютными: в файле с диска относительные никуда не ведут
     if ((tag === 'a' || tag === 'area') && c.getAttribute('href') && !/^\s*#/.test(c.getAttribute('href'))) c.setAttribute('href', o.href)
     if (tag === 'form' && o.getAttribute('action')) c.setAttribute('action', o.action)
-    // верхний слой: открытый popover и модальный <dialog> — в файле без JS их некому открыть (popover скрыт),
-    // а модальный без верхнего слоя уходит в поток. Ставим на то же место, что на экране, поверх всего
     let top = false
-    try { top = (o.hasAttribute && o.hasAttribute('popover') && o.matches(':popover-open')) || (o.localName === 'dialog' && o.open && o.matches(':modal')) } catch (_e) { /* старый Chrome без :popover-open */ }
+    try { top = (o.hasAttribute && o.hasAttribute('popover') && o.matches(':popover-open')) || (o.localName === 'dialog' && o.open && o.matches(':modal')) } catch (_e) {  }
     if (top) {
       const r = o.getBoundingClientRect()
       c.removeAttribute('popover')
@@ -243,18 +207,12 @@ async function moktPage(opts) {
       for (const [k, v] of [['position', 'fixed'], ['inset', 'auto'], ['left', r.left + 'px'], ['top', r.top + 'px'], ['margin', '0'], ['width', r.width + 'px'], ['height', r.height + 'px'], ['z-index', '2147483000']]) c.style.setProperty(k, v, 'important')
       topLayer++
     }
-    // застывшее движение: переход «закрытия» (класс *-exit-active) или анимация на паузе в заморозке — в файле
-    // CSS доиграл бы их до конца, и меню вышло бы прозрачным или уехавшим. Пишем в стиль элемента значения,
-    // которые сейчас на экране. Бесконечные анимации (спиннеры, бегущие строки) не трогаем — пусть крутятся
     if (o.getAnimations) {
       const props = new Set()
       for (const a of o.getAnimations()) {
         if (a.effect && a.effect.target !== o) continue
         if (a.transitionProperty) { if (a.playState !== 'finished') props.add(a.transitionProperty) ; continue }
         const t = a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming()
-        // анимация из скрипта (element.animate — framer-motion, motion, GSAP на WAAPI) в CSS файла не попадает вовсе:
-        // доигранная с fill: forwards держит «проявленный» вид только на живой странице, в файле элемент вернулся бы
-        // к opacity 0. Её значения пишем всегда; CSS-анимации — только на паузе (бегущие файл доиграет сам)
         const script = !a.animationName
         if ((a.playState !== 'paused' && !script) || !t || !isFinite(t.endTime)) continue
         for (const k of a.effect.getKeyframes()) for (const n of Object.keys(k)) if (!/^(offset|computedOffset|easing|composite)$/.test(n)) props.add(n.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase()))
@@ -273,12 +231,10 @@ async function moktPage(opts) {
   for (const c of kill) c.remove()
   if (scrolled) {
     const sc = document.createElement('script')
-    // и внутри shadow root: querySelectorAll их не видит — обходим корни сами
     sc.textContent = 'addEventListener("load",function(){(function f(r){r.querySelectorAll("[data-mokt-scroll]").forEach(function(e){var p=e.getAttribute("data-mokt-scroll").split(",");e.scrollLeft=+p[0];e.scrollTop=+p[1]});r.querySelectorAll("*").forEach(function(e){if(e.shadowRoot)f(e.shadowRoot)})})(document)});'
     ;(clone.querySelector('body') || clone).appendChild(sc)
   }
   if (defined.size) {
-    // пустые определения своих элементов: :defined в файле совпадает, как на сайте. Корень из <template> не трогают
     const sc = document.createElement('script')
     sc.textContent = JSON.stringify([...defined].sort()) + '.forEach(function(n){try{customElements.get(n)||customElements.define(n,class extends HTMLElement{})}catch(e){}});'
     const h = clone.querySelector('head') || clone
@@ -288,7 +244,6 @@ async function moktPage(opts) {
   if (frames) warnings.push('frames and embedded objects: ' + frames + ' — not embedded')
   if (media) warnings.push('video and audio: ' + media + ' — not embedded (only the video poster is)')
 
-  // заглушка защиты от ботов вместо страницы (Cloudflare 1015, проверка браузера)
   const bodyText = (document.body && document.body.innerText || '').slice(0, 3000)
   const blocked = /^(access denied|just a moment|attention required)/i.test(document.title.trim()) || /you are being rate limited|checking your browser|error 1015|verify you are human/i.test(bodyText)
     ? (document.title.trim() + ' · ' + ((bodyText.match(/[^\n]*(rate limited|checking your browser|error 10\d\d|verify you are human)[^\n]*/i) || [''])[0]).trim()).slice(0, 160) : null
@@ -305,20 +260,15 @@ async function moktPage(opts) {
   }
 }
 
-// Метка сборки сайта: sha1 отсортированного списка адресов скриптов с домена страницы (с поддоменами,
-// без ?query — у одной сборки бывают метки кеша), первые 8 знаков. Одинаковая — одна сборка: дампы
-// до и после выкатки новой версии сайта видно сразу, а не по разным хэшам классов
 async function moktBuild() {
   const base = location.hostname.split('.').slice(-2).join('.')
   const srcs = [...document.scripts].map((s) => s.src).filter(Boolean).filter((u) => { try { const h = new URL(u).hostname; return h === base || h.endsWith('.' + base) } catch (_e) { return false } })
     .map((u) => u.split('?')[0])
-  if (!srcs.length || !(window.crypto && crypto.subtle)) return null   // crypto.subtle — только на https и localhost
+  if (!srcs.length || !(window.crypto && crypto.subtle)) return null
   const d = await crypto.subtle.digest('SHA-1', new TextEncoder().encode([...new Set(srcs)].sort().join('\n')))
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 8)
 }
 
-// Шаг {"scroll":"end"} — общий для расширения и ir-capture --serve.
-// Главная прокручиваемая область: документ или самый большой блок с прокруткой (страницы-приложения)
 function moktScroller(sel) {
   if (sel) return document.querySelector(sel)
   const go = (e, top) => e.scrollTo({ top, behavior: 'instant' })
@@ -333,9 +283,6 @@ function moktScroller(sel) {
   }
   return best || se
 }
-// До конца, пока подгружается, — шагами по экрану, чтобы ленивые картинки и строки по пути тоже
-// загрузились; потом наверх. Мгновенно: у сайта может стоять scroll-behavior: smooth
-// Таймер — сохранённый заранее: в заморозке setTimeout страницы подменён и не сработал бы
 const moktSleep = (t) => new Promise((r) => ((window.__irMove && window.__irMove.native && window.__irMove.native.st) || setTimeout).call(window, r, t))
 async function moktScrollEnd(sel, ms) {
   const sleepA = moktSleep
@@ -360,11 +307,6 @@ async function moktScrollEnd(sel, ms) {
   return { steps: n, height, timeout: Date.now() - t0 >= (ms || 60000) }
 }
 
-// Шаг {"reveal": true} — перед снимком страницы (page) и блока (extract). Появления при прокрутке
-// (IntersectionObserver: заголовки по словам, «выезжающие» карточки) и ленивые картинки срабатывают,
-// только когда элемент попал в окно. Без этого всё ниже первого экрана в файле застывало с opacity 0.
-// Докручиваем до конца и наверх; анимации, которые запустила наша прокрутка, доводим до конца (finish);
-// движение на JS (инлайн-стили через rAF) — ждём, пока стили затихнут (300 мс тишины, не дольше 2 с)
 async function moktReveal(ms) {
   const el = moktScroller(null)
   if (!el || el.scrollHeight <= el.clientHeight + 1) return { steps: 0 }
@@ -374,8 +316,8 @@ async function moktReveal(ms) {
   for (const a of document.getAnimations ? document.getAnimations() : []) {
     if (was.has(a)) continue
     const t = a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming()
-    if (!t || !isFinite(t.endTime)) continue   // бесконечные (спиннеры, бегущие строки) — не трогаем
-    try { a.finish(); finished++ } catch (_e) { /* снята */ }
+    if (!t || !isFinite(t.endTime)) continue
+    try { a.finish(); finished++ } catch (_e) {  }
   }
   let last = Date.now()
   const mo = new MutationObserver(() => { last = Date.now() })
@@ -386,9 +328,6 @@ async function moktReveal(ms) {
   return Object.assign(r, { finished })
 }
 
-// Поиск элемента для шагов click / wait / expect — общий для расширения и ir-capture --serve.
-// spec: строка — селектор; объект — { selector, text (точный, пробелы схлопнуты), contains }.
-// По тексту — самый глубокий видимый элемент: классы на сайте меняются с каждым деплоем
 const moktT = (e) => (e.textContent || '').trim().replace(/\s+/g, ' ')
 function moktVisible(e) {
   const r = e.getBoundingClientRect()
@@ -404,7 +343,6 @@ function moktFind(spec) {
     return null
   }
   if (want === null && part === null) return null
-  // от текстовых узлов вверх: первый предок, чей текст совпал, — самый глубокий
   const needle = want !== null ? want : part
   const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let n = w.nextNode(); n; n = w.nextNode()) {
@@ -428,7 +366,6 @@ async function moktWait(spec, ms) {
     await new Promise((r) => setTimeout(r, 100))
   }
 }
-// для --serve: центр элемента в координатах окна (клик мышью через DevTools)
 async function moktCenter(spec, ms) {
   const e = await moktWait(spec, ms)
   let r = e.getBoundingClientRect()

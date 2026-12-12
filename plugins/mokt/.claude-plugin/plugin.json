@@ -1,7 +1,7 @@
 {
   "name": "mokt",
   "displayName": "Mokt",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Capture live sites as HTML stands and PNGs, work out how they are built, and move layouts to and from Figma: the mokt MCP server and the mokt skill.",
   "author": {
     "name": "Denis Zhelonkin",
