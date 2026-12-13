@@ -3,11 +3,13 @@
 // Claude Desktop — claude_desktop_config.json:
 //
 const fs = require('fs'), path = require('path'), os = require('os'), vm = require('vm'), { spawn, execFileSync } = require('child_process')
+const journalCall = new (require('node:async_hooks').AsyncLocalStorage)()
 const { pageSpec, pageExtract } = require('./lib/inspect.js')
-const { pageHotspots, pageProbeMark, pageProbeDiff, pageProbeDone } = require('./lib/hotspots.js')
+const { pageHotspots, pageProbeRest, pageProbeMark, pageProbeDiff, pageProbeDone } = require('./lib/hotspots.js')
 const { pageLossTag, pageLossCheck } = require('./lib/losses.js')
 const { pageUseMark, pageUseDone } = require('./lib/svg-ids.js')
 const { pageScrollSave, pageScrollBack } = require('./lib/scroll.js')
+const { pageMotion } = require('./lib/motion.js')
 const onPage = (fn, arg) => '(' + fn.toString() + ')(' + JSON.stringify(arg) + ')'
 
 const ROOT = path.join(__dirname, '..')
@@ -58,6 +60,17 @@ class Capture {
   async call(route, body, minutes = 16) {
     await this.ensure()
     if (body && body.tab !== undefined && body.tab !== null && isTabId(body.tab)) body = Object.assign({}, body, { tabId: body.tab, tab: undefined })
+    const ctx = journalCall.getStore()
+    if (ctx && this.infoV?.mode === 'bridge' && body && !['/info', '/stop', '/reload', '/open', '/journal'].includes(route)
+      && !(route === '/page' && body.url)) {
+      const key = body.tabId ?? body.tab ?? null
+      if (!ctx.tabs.has(key)) {
+        ctx.tabs.add(key)
+        const j = await this.call('/journal', { tab: body.tab, tabId: body.tabId }).catch(() => null)
+        if (j?.summary) ctx.lines.push((ctx.multi ? 'tab ' + j.id + ' · ' : '') + j.summary)
+        if (j?.stale && ctx.ref) ctx.lines.push('⚠ the page changed since you looked — check @N with outline')
+      }
+    }
     const r = await fetch(this.base + route, route === '/tabs' ? { signal: AbortSignal.timeout(10000) }
       : { method: 'POST', body: JSON.stringify(body || {}), signal: AbortSignal.timeout(minutes * 60000) })
     const t = await r.text()
@@ -100,7 +113,7 @@ async function shutdown() {
 process.on('exit', () => { for (const c of [main, guestCap]) if (c && c.child) c.child.kill() })
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, shutdown)
 
-const myFiles = [__filename, path.join(__dirname, 'lib/outline.js'), path.join(__dirname, 'lib/inspect.js'), path.join(__dirname, 'lib/hotspots.js'), path.join(__dirname, 'lib/losses.js')]
+const myFiles = [__filename, path.join(__dirname, 'lib/outline.js'), path.join(__dirname, 'lib/inspect.js'), path.join(__dirname, 'lib/hotspots.js'), path.join(__dirname, 'lib/losses.js'), path.join(__dirname, 'lib/motion.js')]
 const mtimes = () => myFiles.map((f) => { try { return fs.statSync(f).mtimeMs } catch (_e) { return 0 } }).join()
 const STARTED = mtimes()
 const told = new Set()
@@ -327,7 +340,7 @@ const hotFile = (url) => {
   return path.join(OUT, 'hotspots', u.host.replace(/[^\w.-]+/g, '_'), p + '.txt')
 }
 async function hotspotsFor(C, tab, o = {}) {
-  const r = await C.call('/eval', { tab, js: onPage(pageHotspots, { within: REF(o.within), max: o.max, styling: o.styling }) })
+  const r = await C.call('/eval', { tab, js: onPage(pageHotspots, { within: REF(o.within), max: o.max, styling: o.styling }), listeners: true })
   if (!r || r.error) return { text: '', total: 0, probe: [], error: r && r.error }
   if (o.within) return r
   const url = await C.call('/eval', { tab, js: 'location.href' })
@@ -341,10 +354,14 @@ async function hotspotsFor(C, tab, o = {}) {
 const RISKY = /выйти|выход|log ?out|sign ?out|удал|delete|remove|купить|оплат|buy|pay|order|заказ|отправ|submit|send|подтверд|confirm|сохран|save|подписат|subscribe/i
 async function probeTargets(C, tab, rec, o = {}) {
   const limit = o.limit || 12, lines = [], states = []
-  const targets = (rec.probe || []).filter((t) => t.kind === 'hover' || (o.click && t.kind === 'open')).slice(0, limit)
+  const hovers = (rec.probe || []).filter((t) => t.kind === 'hover'), opens = o.click ? (rec.probe || []).filter((t) => t.kind === 'open') : []
+  const head = opens.length ? Math.ceil(limit / 2) : limit
+  const targets = hovers.slice(0, head).concat(opens, hovers.slice(head)).slice(0, limit), all = hovers.length + opens.length
   for (const t of targets) {
     if (t.kind === 'open' && RISKY.test(t.name)) { lines.push('skipped (risky click): ' + t.name + ' ' + t.ref); continue }
     try {
+      await C.call('/eval', { tab, js: onPage(pageProbeRest, { sel: REF(t.ref) }) })
+      await C.call('/steps', { tab, settle: false, steps: [{ hover: '#mg-probe-rest' }, { wait: 350 }] })
       await C.call('/eval', { tab, js: onPage(pageProbeMark) })
       const act = t.kind === 'open' ? { click: REF(t.ref) } : { hover: REF(t.ref) }
       await C.call('/steps', { tab, steps: [act, { wait: 450 }] })
@@ -361,7 +378,8 @@ async function probeTargets(C, tab, rec, o = {}) {
     } catch (e) { lines.push('failed: ' + t.name + ' ' + t.ref + ' — ' + String(e.message).slice(0, 120)) }
   }
   await C.call('/eval', { tab, js: onPage(pageProbeDone) }).catch(() => {})
-  rec.probed = lines.length ? ['what appears (walk over ' + targets.length + ' points):', ...lines.map((l) => '  ' + l)] : ['walk over ' + targets.length + ' points: nothing new appeared on hover']
+  const n = targets.length + (all > targets.length ? ' of ' + all : '')
+  rec.probed = lines.length ? ['what appears (walk over ' + n + ' points):', ...lines.map((l) => '  ' + l)] : ['walk over ' + n + ' points: nothing new appeared on hover']
   try { if (rec.file) fs.appendFileSync(rec.file, '\n' + rec.probed.join('\n') + '\n') } catch (_e) {  }
   return { lines: rec.probed, states }
 }
@@ -402,11 +420,14 @@ async function doOutline(C, a) {
   const size = viaBridge || !v ? {} : { width: v.width, height: v.height }
   a = await aim(C, a)
   if (a.steps && a.steps.length) await C.call('/steps', Object.assign({ tab: a.tab, steps: prepSteps(a.steps) }, size))
-  const js = '(() => { ' + OUTLINE_JS + '\nreturn irOutline(' + JSON.stringify({ select: REF(a.select), max: a.max, selectors: a.selectors, exclude: a.exclude }) + ') })()'
+  const js = '(() => { ' + OUTLINE_JS + '\nreturn irOutline(' + JSON.stringify({ select: REF(a.select), max: a.max, selectors: a.selectors, exclude: a.exclude, visible: a.visible, covered: a.covered }) + ') })()'
   const text = String(await C.call('/eval', Object.assign({ js, tab: a.tab }, size)))
   let hot = ''
-  if (a.hotspots !== false && !a.select) { try { const rec = await hotspotsFor(C, a.tab); hot = rec.text ? '\n\n' + rec.text + (rec.probed ? '\n' + rec.probed.join('\n') : '') : '' } catch (_e) {  } }
-  return (a.opened ? 'tab ' + a.opened + ' (opened for you; close it with close)\n' : '') + (a.note ? '⚠ ' + a.note + '\n' : '') + text + hot
+  if (a.hotspots !== false && !a.select && !a.visible && !text.includes('\nmodal open:')) { try { const rec = await hotspotsFor(C, a.tab); hot = rec.text ? '\n\n' + rec.text + (rec.probed ? '\n' + rec.probed.join('\n') : '') : '' } catch (_e) {  } }
+  let mo = ''
+  if (a.motion !== false) { try { const m = await C.call('/eval', Object.assign({ tab: a.tab, js: onPage(pageMotion, { within: REF(a.select), head: 3 }) }, size)); if (m && m.total) mo = '\n\n' + m.text + (/\n  … \d+ more/.test(m.text) ? '\n  full list — extract of the block, or page (.motion.txt next to the stand)' : '') } catch (_e) {  } }
+  if (viaBridge) await C.call('/journal', { tab: a.tab, action: 'map' }).catch(() => {})
+  return (a.opened ? 'tab ' + a.opened + ' (opened for you; close it with close)\n' : '') + (a.note ? '⚠ ' + a.note + '\n' : '') + text + hot + mo
 }
 async function keepScroll(C, a, fn) {
   if (a.tab === undefined || a.tab === null || a.url) return fn()
@@ -421,7 +442,9 @@ async function pageRun(C, a) {
   let opened = null
   if (a.url && !a.network && a.hotspots !== false) { a = await aim(C, a); opened = a.opened }
   const marked = a.tab !== undefined && a.tab !== null && !a.url && await C.call('/eval', { tab: a.tab, js: onPage(pageUseMark) }).then(() => true, () => false)
-  try { return await pageShots(C, a, viaBridge, opened) } finally { if (marked) await C.call('/eval', { tab: a.tab, js: onPage(pageUseDone) }).catch(() => {}) }
+  try { return await pageShots(C, a, viaBridge, opened) } finally {
+    if (marked && !opened) await C.call('/eval', { tab: a.tab, js: onPage(pageUseDone) }, 0.5).catch(() => {})
+  }
 }
 async function pageShots(C, a, viaBridge, opened) {
   const vs = viewports(a, viaBridge), many = vs.length > 1
@@ -443,6 +466,10 @@ async function pageShots(C, a, viaBridge, opened) {
       tag = await evalSized(C, { tab: a.tab, viewport: vs[0] || undefined }, onPage(pageLossTag, { max: a.lossMax, hide }))
       a = Object.assign({}, a, { liveUrl: await C.call('/eval', { tab: a.tab, js: 'location.href' }) })
     } catch (e) { tag = null; lossWhy = 'no check: markers could not be placed on the live page — ' + String(e.message).slice(0, 120) }
+  }
+  let motion = null
+  if (a.motion !== false && a.tab !== undefined && a.tab !== null && !a.url) {
+    try { motion = await C.call('/eval', { tab: a.tab, js: onPage(pageMotion, {}) }) } catch (e) { motion = { error: String(e.message).slice(0, 120) } }
   }
   for (const v of vs) {
     const b = Object.assign({}, a, { out: withW(base, v, many), viewport: undefined, width: undefined, height: undefined, guest: undefined })
@@ -469,6 +496,11 @@ async function pageShots(C, a, viaBridge, opened) {
   const failed = liftFailed(all)
   const out = many ? { results } : results[0]
   if (failed) out.failedAll = failed
+  if (motion && motion.error) out.motion = { error: motion.error }
+  else if (motion && motion.total) {
+    const first = all.find((x) => x.path)
+    if (first) { const f = first.path.replace(/\.html?$/i, '') + '.motion.txt'; try { fs.writeFileSync(f, (await C.call('/eval', { tab: a.tab, js: 'location.href' }).catch(() => '')) + '\n\n' + motion.text + '\n'); out.motion = { running: motion.running, declared: motion.declared, gsap: motion.gsap || undefined, file: f, head: motion.text.split('\n')[0] } } catch (_e) {  } }
+  }
   if (a.hotspots !== false && (!a.url || opened)) {
     try {
       const rec = await hotspotsFor(C, a.tab)
@@ -548,33 +580,150 @@ async function doSpec(C, a) {
 const SPEC_ORDER = ['n', 'box', 'font', 'ls', 'case', 'color', 'bg', 'pad', 'margin', 'border', 'radius', 'layout', 'opacity', 'shadow', 'backdrop', 'text', 'error']
 const specKeys = (r) => [...SPEC_ORDER.filter((k) => k in r), ...Object.keys(r).filter((k) => !SPEC_ORDER.includes(k))]
 const specText = (spec) => Object.entries(spec || {}).map(([k, r]) => k + ' | ' + (r ? specKeys(r).map((p) => p + ' ' + r[p]).join(' · ') : 'not on the page')).join('\n')
+const DIFF_WEIGHT = { missing: 100, extra: 100, error: 100, box: 35, font: 16, text: 12, layout: 8, color: 4, bg: 4, other: 2 }
 function specDiff(x, y, tol, positions) {
-  if (!positions) { const strip = (sp) => Object.fromEntries(Object.entries(sp || {}).map(([k, r]) => [k, r && r.box ? Object.assign({}, r, { box: r.box.replace(/^\S+\s/, '') }) : r])); x = strip(x); y = strip(y) }
-  const lines = [], near = (p, q) => {
+  const near = (p, q) => {
     const a = String(p).match(/-?\d+(\.\d+)?/g), b = String(q).match(/-?\d+(\.\d+)?/g)
     if (!a || !b || a.length !== b.length || String(p).replace(/-?\d+(\.\d+)?/g, '#') !== String(q).replace(/-?\d+(\.\d+)?/g, '#')) return false
     return a.every((v, i) => Math.abs(+v - +b[i]) <= tol)
   }
-  for (const k of new Set([...Object.keys(x || {}), ...Object.keys(y || {})])) {
-    const p = (x || {})[k], q = (y || {})[k]
-    if (!p || !q) { if (p !== q) lines.push(k + ': ' + (p ? 'present' : 'missing') + ' → ' + (q ? 'present' : 'missing')); continue }
-    for (const f of new Set([...specKeys(p), ...specKeys(q)].filter((k) => k !== 'n'))) if (p[f] !== q[f] && !(f === 'box' ? near(p[f], q[f]) : false) && !(p[f] !== undefined && q[f] !== undefined && f !== 'text' && near(p[f], q[f]))) lines.push(k + '.' + f + ': ' + (p[f] === undefined ? '—' : p[f]) + ' → ' + (q[f] === undefined ? '—' : q[f]))
+  const groups = [], counts = new Map()
+  const keys = new Set([...Object.keys(x), ...Object.keys(y)])
+  const box = (v) => !positions && v ? v.replace(/^\S+\s/, '') : v
+  for (const selector of keys) {
+    const p = x[selector], q = y[selector], changes = []
+    function add(property, category, line) {
+      const weight = Object.hasOwn(DIFF_WEIGHT, property) ? DIFF_WEIGHT[property] : DIFF_WEIGHT.other
+      changes.push({ property, weight, line })
+      counts.set(category, (counts.get(category) || 0) + 1)
+    }
+    if (!p || !q) {
+      if (p === q) continue
+      const kind = p ? 'missing' : 'extra'
+      add(kind, kind, selector + ': ' + (p ? 'present → missing' : 'missing → present'))
+    } else {
+      for (const f of new Set([...specKeys(p), ...specKeys(q)])) {
+        if (f === 'n') continue
+        const a = f === 'box' ? box(p[f]) : p[f], b = f === 'box' ? box(q[f]) : q[f]
+        if (a === b || (a !== undefined && b !== undefined && f !== 'text' && near(a, b))) continue
+        const category = f === 'box' ? (positions && a?.split(' ')[1] === b?.split(' ')[1] ? 'position' : 'wrong size')
+          : f === 'text' || f === 'error' ? f : 'style'
+        add(f, category, selector + '.' + f + ': ' + (a ?? '—') + ' → ' + (b ?? '—'))
+      }
+    }
+    if (!changes.length) continue
+    changes.sort((a, b) => b.weight - a.weight || a.property.localeCompare(b.property))
+    groups.push({ selector, weight: changes[0].weight, penalty: Math.min(100, changes.reduce((n, c) => n + c.weight, 0)),
+      diff: changes.map((c) => c.line) })
   }
-  return lines
+  groups.sort((a, b) => b.weight - a.weight || b.penalty - a.penalty)
+  const worst = groups.reduce((n, g) => Math.max(n, g.penalty), 0)
+  const mean = groups.reduce((n, g) => n + g.penalty, 0) / Math.max(1, keys.size)
+  const score = groups.length ? Math.min(99, Math.round(100 - (worst + 3 * mean) / 4)) : 100
+  const verdict = score >= 95 ? 'match' : score >= 80 ? 'close' : score >= 50 ? 'partial' : 'different'
+  return { same: !groups.length, diff: groups.flatMap((g) => g.diff), groups, score, verdict,
+    summary: ['missing', 'extra', 'error', 'wrong size', 'position', 'text', 'style'].filter((k) => counts.has(k)).map((k) => counts.get(k) + ' ' + k).join(', ') }
+}
+
+async function pixelMap({ images, url, maxPx }) {
+  if (location.href !== url) throw new Error('compare: the canvas tab navigated away')
+  const decode = (src) => {
+    const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(src) : Uint8Array.from(atob(src), (c) => c.charCodeAt(0))
+    return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+  }
+  const [a, b] = await Promise.all(images.map(decode))
+  const width = Math.min(a.width, b.width), full = Math.min(a.height, b.height)
+  const height = Math.min(full, Math.max(1, Math.floor(maxPx / width))), tall = height < full
+  const canvas = document.createElement('canvas')
+  canvas.width = width; canvas.height = height
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  ctx.globalCompositeOperation = 'copy'
+  let different = 0
+  for (let y = 0; y < height; y += 256) {
+    const h = Math.min(256, height - y)
+    ctx.save()
+    ctx.beginPath(); ctx.rect(0, y, width, h); ctx.clip()
+    const read = (img) => { ctx.drawImage(img, 0, y, width, h, 0, y, width, h); return ctx.getImageData(0, y, width, h) }
+    const x = read(a).data, strip = read(b), z = strip.data
+    ctx.restore()
+    for (let i = 0; i < x.length; i += 4) {
+      if (x[i] !== z[i] || x[i + 1] !== z[i + 1] || x[i + 2] !== z[i + 2] || x[i + 3] !== z[i + 3]) {
+        different++
+        z[i] = 255; z[i + 1] = z[i + 2] = 0
+      } else {
+        for (let c = i; c < i + 3; c++) z[c] = 255 - (255 - z[c]) * z[i + 3] / (255 * 4)
+      }
+      z[i + 3] = 255
+    }
+    ctx.putImageData(strip, 0, y)
+  }
+  const cropped = a.width !== b.width || a.height !== b.height
+  a.close(); b.close()
+  const png = canvas.toDataURL('image/png').split(',')[1]
+  if (!png) throw new Error('compare: image exceeds canvas limits')
+  return { width, height, different, ratio: different / (width * height), cropped, tall, png }
+}
+
+const PIXELS_MAX = +(process.env.MOKT_PIXELS_MAX || 1440 * 12000)
+async function comparePixels(C, a, b, file) {
+  const bytes = fs.statSync(a).size + fs.statSync(b).size
+  if (bytes > 40e6) throw new Error('compare: shots are ' + Math.round(bytes / 1e6) + ' MB together — too big for pixels; use shot.select for a block')
+  const srv = require('node:http').createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" })
+    res.end('<!doctype html><title>Mokt</title>')
+  })
+  let tab
+  try {
+    await new Promise((resolve, reject) => srv.once('error', reject).listen(0, '127.0.0.1', resolve))
+    const url = 'http://127.0.0.1:' + srv.address().port + '/'
+    tab = await C.call('/open', { url })
+    const images = [a, b].map((f) => fs.readFileSync(f, 'base64'))
+    const { png, ...stats } = await C.call('/eval', { tab: tab.tabId, js: onPage(pixelMap, { images, url, maxPx: PIXELS_MAX }) })
+    fs.writeFileSync(file, Buffer.from(png, 'base64'))
+    return { ...stats, path: file }
+  } finally {
+    if (tab) await C.call('/close', { tab: tab.tabId, back: tab.back }).catch(() => {})
+    srv.close()
+  }
+}
+
+function compareText(r, full) {
+  const title = 'score ' + r.score + '/100 · ' + r.verdict
+  const meta = full || r.a.tabId || r.b.tabId || r.a.shot || r.b.shot
+  const lines = [title + (r.summary ? ' — ' + r.summary : '')]
+  const shown = full ? r.diff : r.diff.slice(0, 20)
+  lines.push(...shown)
+  if (shown.length < r.diff.length) lines.push('… ' + (r.diff.length - shown.length) + ' more (full: true — all)')
+  if (r.pixels) {
+    const p = r.pixels
+    lines.push('pixels: ' + +(p.ratio * 100).toPrecision(5) + '% different' + (p.cropped ? ' · different sizes, compared top-left ' + p.width + '×' + p.height : '') + (p.tall ? ' · long frames: compared the top ' + p.height + ' px (shot.select — a block)' : ''))
+  }
+  if (r.same && (r.a.tabId || r.b.tabId)) lines[0] = 'identical · ' + lines[0]
+  if (meta) {
+    lines.push(JSON.stringify({ a: r.a, b: r.b, aSpec: r.aSpec, bSpec: r.bSpec, pixels: r.pixels }))
+  }
+  return lines.join('\n')
 }
 async function doCompare(C, a) {
+  if (a.pixels && !a.shot) throw new Error('compare: pixels requires shot')
+  const viewport = a.shot?.viewport || a.viewport
+  if (a.shot && Array.isArray(viewport) && viewport.length !== 1) throw new Error('compare: use one viewport for a pair of shots')
+  const base = a.shot && outFile(a.shot.out || a.out, safe(a.shot.name || a.name || 'compare'), '.png').replace(/\.png$/i, '')
   const tol = a.tolerance === undefined ? 0.5 : +a.tolerance
   const pickSel = (i) => (Array.isArray(a.selectors) ? a.selectors : Object.fromEntries(Object.entries(a.selectors || {}).map(([k, v]) => [k, Array.isArray(v) ? v[i] : v])))
   const side = async (s, label) => {
     if (!s || (!s.tab && !s.url)) throw new Error('compare: ' + label + ' needs tab or url')
     const r = await doSpec(C, Object.assign({ selectors: pickSel(label === 'a' ? 0 : 1), props: a.props, viewport: a.viewport, steps: s.steps }, s))
     let shot = null
-    if (a.shot) shot = await doShot(C, Object.assign({ name: (a.name || 'compare') + '-' + label, viewport: a.viewport, out: a.out }, a.shot, { tab: r.tabId || s.tab }))
+    if (a.shot) {
+      shot = await doShot(C, { ...a.shot, viewport, url: undefined, tab: r.tabId || s.tab, out: base + '-' + label + '.png' })
+    }
     return Object.assign(r, { shot: shot && shot.path })
   }
   const A = await side(a.a, 'a'), B = await side(a.b, 'b')
-  const diff = specDiff(A.spec, B.spec, tol, a.positions)
-  return { same: !diff.length, diff, a: { tabId: A.tabId, shot: A.shot }, b: { tabId: B.tabId, shot: B.shot }, aSpec: a.full ? A.spec : undefined, bSpec: a.full ? B.spec : undefined }
+  const result = specDiff(A.spec, B.spec, tol, a.positions)
+  const pixels = a.pixels ? await comparePixels(C, A.shot, B.shot, base + '-diff.png') : undefined
+  return { ...result, pixels, a: { tabId: A.tabId, shot: A.shot }, b: { tabId: B.tabId, shot: B.shot }, aSpec: a.full ? A.spec : undefined, bSpec: a.full ? B.spec : undefined }
 }
 const doExtract = (C, a) => keepScroll(C, a, () => extractRun(C, a))
 async function extractRun(C, a) {
@@ -597,7 +746,9 @@ async function extractRun(C, a) {
   fs.writeFileSync(css, r.css + '\n')
   let hot = null
   try { const h = await hotspotsFor(C, a.tab, { within: a.select }); if (h && h.total) { hot = h.text; fs.appendFileSync(file, '<!-- block hotspots:\n' + h.text.replace(/--/g, '—') + '\n-->\n') } } catch (_e) {  }
-  return Object.assign({ tabId: a.opened, path: file, css, size: r.size, bytes: { html: r.html.length, css: r.css.length } }, r.stats, hot ? { hotspots: hot } : {}, a.inline ? { html: r.html, cssText: r.css } : {})
+  let motion = null
+  if (a.motion !== false) { try { const m = await C.call('/eval', { tab: a.tab, js: onPage(pageMotion, { within: REF(a.select) }) }); if (m && m.total) { motion = m.text; fs.appendFileSync(file, '<!-- block motion:\n' + m.text.replace(/--/g, '—') + '\n-->\n') } } catch (_e) {  } }
+  return Object.assign({ tabId: a.opened, path: file, css, size: r.size, bytes: { html: r.html.length, css: r.css.length } }, r.stats, hot ? { hotspots: hot } : {}, motion ? { motion } : {}, a.inline ? { html: r.html, cssText: r.css } : {})
 }
 async function doTry(C, a) {
   a = await aim(C, a)
@@ -763,6 +914,7 @@ async function doRun(a) {
       return C.call('/steps', { tab, steps: prepSteps([].concat(o.steps || [], o.idle === false ? [] : [{ idle: o.idle || 500 }])) })
     },
     spec: async (selectors, o = {}) => { left(); return (await doSpec(C, Object.assign({ tab, selectors }, vp !== undefined ? { viewport: vp } : {}, o))).spec },
+    compare: async (o) => { left(); return doCompare(C, { viewport: vp, ...o }) },
     extract: async (select, o = {}) => { left(); const r = await doExtract(C, Object.assign({ tab, select }, o)); files.push(r.path); return r },
     steps: async (list) => { left(); return C.call('/steps', { tab, steps: prepSteps(list) }) },
     click: async (target, o = {}) => { left(); const c = typeof target === 'string' && !/^[@.#\[]|^[a-z]+[.#\[:]/i.test(target) && !o.selector ? { text: target, within: o.within, role: o.role, nth: o.nth } : target
@@ -820,19 +972,20 @@ async function doRun(a) {
 
 const STEPS_FULL = {
   type: 'array',
-  description: 'Actions in order, one per object: {"click":".sel" | "@12" | {"text":"Analytics","within":"main","role":"tab"}} ("input":"cdp" — real mouse; '
-    + 'a text tie is an error listing candidates), {"hover":".sel"}, {"type":".sel","text":"…"} (real typing; a field replaces its text, an editor gets it at the caret; a warning if the field did not take it), {"key":"Enter" | "Control+a"} (real key), {"wait":".sel" | 500}, {"scroll":".sel" | "end"}, '
-    + '{"expect":{"selector":"…","text":"…"}} (wrong state → error), {"idle":500} (network quiet), {"eval":"js"}, {"hide":".sel"}, '
-    + '{"freeze":true} (bridge: freeze right after a hover or click). @N — from outline, valid until the page reloads. A selector matching several elements takes the first visible one (the answer says so).',
+  description: 'Ordered steps, one per object. {"click":".sel" | "@12" | {"text":"Analytics","within":"main","role":"tab"}} ("input":"cdp" for real mouse, text ties list candidates as errors), '
+    + '{"hover":".sel"}, {"type":".sel","text":"…"} (real input replaces field text or inserts at editor caret, warns if rejected), {"key":"Enter" | "Control+a"} (real), '
+    + '{"wait":".sel" | 500}, {"scroll":".sel" | "end"}, {"expect":{"selector":"…","text":"…"}} (error on mismatch), {"idle":500} (network quiet), {"eval":"js"}, {"hide":".sel"}, '
+    + '{"freeze":true} (bridge, immediately after hover or click). @N from outline expires on reload. Multiple matches use first visible and report it.',
   items: { type: 'object' },
 }
-const STEPS = { type: 'array', description: 'Actions before, as in act.steps: [{"click":"@12"}, {"hover":".sel"}, {"key":"Escape"}]', items: { type: 'object' } }
-const TAB = { description: 'Tab id from tabs / open; omitted — the active tab', anyOf: [{ type: 'string' }, { type: 'number' }] }
-const URL_P = { type: 'string', description: 'Without tab — opens a new tab' }
+const STEPS = { type: 'array', description: 'Run first, as in act.steps: [{"click":"@12"},{"hover":".sel"}]', items: { type: 'object' } }
+const TAB = { description: 'Tab id from tabs/open. Default: active tab.', anyOf: [{ type: 'string' }, { type: 'number' }] }
+const URL_P = { type: 'string', description: 'New tab unless tab is set' }
 const OUT_P = { type: 'string', description: 'File or folder; default ' + OUT.replace(os.homedir(), '~') }
-const GUEST = { type: 'boolean', description: 'Signed-out visitor (Chrome without cookies)' }
+const GUEST = { type: 'boolean', description: 'Signed out, cookie-free Chrome' }
+const MOTION = { type: 'boolean', description: 'Default true: animation/transition duration, delay, easing, keyframes, target. false skips.' }
 const VIEWPORT = {
-  description: '{"width":1100,"height":900,"dpr":2} or widths [1000, 1280]; kept for the tab. Emulated: the person\'s window is untouched',
+  description: '{"width":1100,"height":900,"dpr":2} or widths [1000,1280]. Per-tab emulation. User window unchanged.',
   anyOf: [{ type: 'object', properties: { width: { type: 'number' }, height: { type: 'number' }, dpr: { type: 'number' } } }, { type: 'array', items: {} }, { type: 'number' }],
 }
 async function actRun(C, a, viaBridge, size) {
@@ -850,7 +1003,7 @@ async function actRun(C, a, viaBridge, size) {
   if (viaBridge) {
     const ev = (js) => C.call('/eval', { tab: a.tab, js })
     await ev(ACT_MARK_JS); const st0 = await ev(ACT_STATE_JS); await ev(ACT_WATCH_JS)
-    try { const r = await C.call('/steps', { tab: a.tab, steps: mine }); notes.push(...((r && r.warnings) || [])); await ev(waitJs)
+    try { const r = await C.call('/steps', { tab: a.tab, steps: mine, act: true }); notes.push(...((r && r.warnings) || [])); await ev(waitJs)
       got = { st0, diff: await ev(onPage(pageProbeDiff)), st1: await ev(ACT_STATE_JS), map: await ev(ACT_MAP_JS) } } finally { await ev(onPage(pageProbeDone)).catch(() => {}) }
   } else {
     const r = await C.call('/steps', Object.assign({ tab: a.tab, settle: false, steps: [tag('mark', ACT_MARK_JS), tag('st0', ACT_STATE_JS), { eval: ACT_WATCH_JS }]
@@ -876,7 +1029,7 @@ async function actRun(C, a, viaBridge, size) {
 const TOOLS = [
   {
     name: 'tabs',
-    description: 'Open tabs of the browser Mokt drives, the mode (own Chrome — serve, the person\'s own Chrome through the extension — bridge) and versions.',
+    description: 'List tabs, versions and mode (serve: Mokt Chrome, bridge: user\'s Chrome via extension).',
     inputSchema: { type: 'object', properties: { guest: GUEST } },
     run: async (a) => {
       const C = cap(a), tabs = await C.call('/tabs'), i = await C.info()
@@ -888,8 +1041,8 @@ const TOOLS = [
   },
   {
     name: 'open',
-    description: 'Open a URL in a new background tab (the person keeps theirs) and wait for the load. Response: tabId (pass as tab later; close with close) and hotspots. '
-      + 'tab — in that tab; sameTab — in the active one. Sign-in: the person signs in in Mokt\'s browser.',
+    description: 'Load URL in a new background tab by default. Wait for load. Returns tabId (pass as tab later; close with close) and hotspots. '
+      + 'tab reuses that tab, sameTab uses the active one. Sign-in: the person signs in in Mokt\'s browser.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' }, tab: TAB, sameTab: { type: 'boolean' }, foreground: { type: 'boolean', description: 'bridge: make it active' }, newWindow: { type: 'boolean', description: 'bridge: in its own background window' }, guest: GUEST }, required: ['url'] },
     run: async (a) => {
       const C = cap(a), t = await aim(C, a)
@@ -900,65 +1053,64 @@ const TOOLS = [
   },
   {
     name: 'close',
-    description: 'Close a tab (id from open) and return the person to the tab that was active before open.',
+    description: 'Close by id from open and restore the previously active tab.',
     inputSchema: { type: 'object', properties: { tab: TAB, guest: GUEST }, required: ['tab'] },
     run: async (a) => ({ text: compact(await cap(a).call('/close', { tab: a.tab, back: backOf.get(String(a.tab)) })) }),
   },
   {
     name: 'outline',
-    description: 'Page outline instead of HTML (1–3k tokens): nesting, repeats (×N), what opens what (→), states ([active], [open]), fields, open layers. '
-      + 'Buttons, links, fields, layers and aria-labelled marks get @N for steps ({"click":"@N"}; valid until reload). select — one block; exclude: "chrome" — no header, nav, sidebar, footer.',
+    description: 'Page structure instead of HTML (1–3k tokens): nesting, repeats ×N, triggers → targets, states, fields, open layers. '
+      + 'Buttons, links, fields, layers and aria-labelled marks get @N for steps ({"click":"@N"}; valid until reload). '
+      + 'visible: on screen only, covered: expand occluded controls. Ends with motion summary for running animations and declared transitions.',
     inputSchema: {
       type: 'object',
       properties: {
         url: URL_P, tab: TAB, steps: STEPS, guest: GUEST,
-        select: { type: 'string', description: 'Only this block (a modal, a menu), not the whole page.' },
-        exclude: { description: '"chrome" — without header, nav, aside, footer; or a list of selectors to skip', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+        select: { type: 'string', description: 'Only this block.' },
+        exclude: { description: 'Skip selector list or "chrome" (header, nav, aside, footer)', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+        visible: { type: 'boolean' }, covered: { type: 'boolean' },
         max: { type: 'number', description: 'Line limit, default 400.' },
         selectors: { type: 'boolean', description: 'Print CSS selectors for buttons without unique text — for steps after a reload (page with url), where @N do not survive.' },
-        viewport: { type: 'object', description: 'Own Chrome: window size (1440×900 by default); bridge: the window as it is', properties: { width: { type: 'number' }, height: { type: 'number' } } },
+        viewport: { type: 'object', description: 'Own Chrome: default 1440×900. Bridge: actual window.', properties: { width: { type: 'number' }, height: { type: 'number' } } },
+        motion: MOTION,
       },
     },
     run: async (a) => ({ text: await doOutline(cap(a), a) }),
   },
   {
     name: 'scan',
-    description: 'Page reconnaissance: what opens popups, menus and modals, what is already open, which buttons and selectors there are.',
+    description: 'List popup, menu and modal triggers, open layers, buttons and selectors.',
     inputSchema: { type: 'object', properties: { url: URL_P, tab: TAB, steps: STEPS, guest: GUEST } },
     run: async (a) => { const C = cap(a), t = await aim(C, a); return { text: (t.opened ? 'tab ' + t.opened + '\n' : '') + scanText(await C.call('/scan', { tab: t.tab, steps: prepSteps(a.steps) })) } },
   },
   {
     name: 'page',
-    description: 'The whole page as one HTML file — the DOM as it is on screen now, all CSS, images and fonts inlined, open shadow DOM kept (declarative shadow DOM), scripts removed. '
-      + 'A finished local copy for the user to view and review (what Save Page As gives, but complete); the base of a stand: the file opens without the site, you refine it and show it to developers. '
-      + 'The user wants it at a given path — pass the absolute file path as out (e.g. /home/me/project/out/index.html; a relative path counts from the server folder, not yours): it is written under exactly that name, with its resources next to it and working links; '
-      + 'do not move or rename the file or its resources afterwards (a bare folder as out gives _src-<name>.html). '
-      + 'Without url — the tab as it is (the state you reached). '
-      + '"shots": [{"name":"base","steps":[]},{"name":"menu-open","steps":[{"click":".burger"}]}] — a series of states from one load, a file for each; '
-      + 'a state may change the URL without a reload (tabs, filters) — the series goes on; '
-      + '"assets":"files" — resources as files next to it (a page with hundreds of images otherwise weighs 100 MB); "network": true — the site\'s requests into .network.json. '
-      + 'Resources that failed in every shot are listed once in failedAll. After the capture, by itself: hotspots and a hover walk (hotspots), '
-      + 'and a check of the stand against the live page (losses: what did not carry over and why — font, image, ::before, background…, file .losses.json next to it). Only for one capture without shots and with one width; otherwise losses.skipped says why.',
+    description: 'Save the whole page as one offline HTML file for review or editing as a developer stand. Current DOM, declarative open shadow DOM, inline CSS, images and fonts, no scripts. '
+      + 'Without url — the tab as it is (the state you reached). For an exact filename pass the absolute file path as out (a relative path counts from the server folder, not yours). '
+      + 'A folder gives _src-<name>.html. Keep links working: do not move or rename the file or its resources afterwards. '
+      + 'shots: [{"name":"base","steps":[]},{"name":"menu","steps":[{"click":".burger"}]}] saves one file per state from one load. URL changes without reload are fine. '
+      + 'assets:"files" saves resources alongside to reduce HTML size. network:true logs site requests to .network.json. failedAll lists resources missing in every shot once. '
+      + 'Automatic extras: hotspots and hover walk, .motion.txt timings, .losses.json listing differences from the live page and causes. '
+      + 'Loss check requires one width and no shots, otherwise see losses.skipped.',
     inputSchema: {
       type: 'object',
-      properties: { name: { type: 'string' }, url: { type: 'string' }, tab: TAB, reveal: { type: 'boolean', description: 'Default true: scroll to the end and back first so appear-on-scroll content and lazy images are in the capture; false — capture as is' }, steps: STEPS, viewport: VIEWPORT, guest: GUEST, shots: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, steps: STEPS }, required: ['name'] } }, assets: { type: 'string', enum: ['inline', 'files'] }, network: { type: 'boolean' }, out: OUT_P },
+      properties: { name: { type: 'string' }, url: { type: 'string' }, tab: TAB, reveal: { type: 'boolean', description: 'Default true: scroll to end and back for scroll reveals and lazy images. false captures as is.' }, steps: STEPS, viewport: VIEWPORT, guest: GUEST, shots: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, steps: STEPS }, required: ['name'] } }, assets: { type: 'string', enum: ['inline', 'files'] }, network: { type: 'boolean' }, motion: MOTION, out: OUT_P },
       required: ['name'],
     },
     run: async (a) => ({ text: compact(await doPage(cap(a), a)) }),
   },
   {
     name: 'shot',
-    description: 'PNG at a given width: full — whole page; select — a block; from + to — a box around both; none — the window. '
-      + 'padding (px), hideFixed — hide fixed elements outside the crop, hide — selectors to hide. rects: {"name":"sel"} — block boxes in the response. '
-      + 'Selectors: CSS or @N. The picture comes in the response.',
+    description: 'PNG at requested width. Default: window. full: whole page, select: block, from + to: box around both. CSS or @N. '
+      + 'padding in px. hideFixed hides fixed elements outside crop. hide takes selectors. rects: {"name":"sel"} returns block boxes.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string' }, url: URL_P, tab: TAB, steps: STEPS, viewport: VIEWPORT, guest: GUEST,
         full: { type: 'boolean' }, select: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, padding: { type: 'number' },
         hideFixed: { type: 'boolean' }, hide: { type: 'array', items: { type: 'string' } }, rects: { type: 'object' },
-        scale: { type: 'number', description: 'Image density, when viewport.dpr is not given' }, out: OUT_P,
-        look: { type: 'boolean', description: 'The picture comes in the response (default). false — only the file, e.g. a batch of PNGs you do not need to see' },
+        scale: { type: 'number', description: 'Density if viewport.dpr is unset' }, out: OUT_P,
+        look: { type: 'boolean', description: 'Default true: include PNG. false: file only.' },
       },
       required: ['name'],
     },
@@ -974,9 +1126,9 @@ const TOOLS = [
   },
   {
     name: 'eval',
-    description: 'Run JavaScript on the page and return the value (a promise is awaited). For reading texts, states, data; do not change the page unless asked. '
-      + 'Runs in the page itself, like the DevTools console: window, document, fetch, localStorage and sessionStorage of that tab. undefined comes back as null. '
-      + 'In own-Chrome mode (serve) the tab has none of the person\'s sign-ins or saved data — see tabs. A result over 60,000 characters is saved to a file as is (the path comes back); out — where (your task folder), default ' + OUT.replace(os.homedir(), '~') + '.',
+    description: 'Read tab data with JS as in DevTools (window, document, fetch, localStorage, sessionStorage); do not change the page unless asked. '
+      + 'Returns awaited value, undefined as null. In own-Chrome mode (serve) the tab has none of the person\'s sign-ins or saved data — see tabs. '
+      + 'Over 60,000 characters: saves raw result and returns path. Set out to your task folder.',
     inputSchema: { type: 'object', properties: { js: { type: 'string' }, tab: TAB, guest: GUEST, out: OUT_P }, required: ['js'] },
     run: async (a) => {
       const v = await doEval(cap(a), a), text = typeof v === 'string' ? v : JSON.stringify(v)
@@ -990,25 +1142,22 @@ const TOOLS = [
   },
   {
     name: 'duo',
-    description: 'Bridge mode only: a block apart from the background — screen.png (the screen), background.png (without the block, the dimming stays), background-clean.png, '
-      + 'modal.png (the block on transparency, with its shadow), block.png (the block cut by its box and radius, page color under it — no see-through gaps between parts), '
-      + 'layout.json: where the block is in screen CSS pixels (modal.box), radii, buttons inside. viewport — window size for the capture (dpr 1–4 — image density).',
-    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'CSS selector of the block or @N from outline' }, name: { type: 'string' }, tab: TAB, steps: STEPS, viewport: VIEWPORT, scale: { type: 'string', description: '1x–4x; when viewport.dpr is not given' }, out: OUT_P }, required: ['select', 'name'] },
+    description: 'Bridge only. Split screen.png into background.png (block removed, dimming kept), background-clean.png, modal.png (transparent with shadow) '
+      + 'and block.png (box and radius crop, gaps filled with page color). layout.json: modal.box in screen CSS px, radii and inner buttons. viewport.dpr: 1–4.',
+    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N from outline' }, name: { type: 'string' }, tab: TAB, steps: STEPS, viewport: VIEWPORT, scale: { type: 'string', description: '1x–4x; when viewport.dpr is not given' }, out: OUT_P }, required: ['select', 'name'] },
     run: async (a) => ({ text: compact(await doDuo(main, a)) }),
   },
   {
     name: 'hotspots',
-    description: 'Page hotspots — what is "alive" but invisible without a mouse: :hover/:focus CSS rules (what they show on hover), pointer cursors on non-buttons, '
-      + 'tooltips (title, data-tooltip), disclosure (aria-haspopup, aria-expanded). With @N numbers for steps. Usually not needed: open, outline, page and extract include it; '
-      + 'within — only inside a block, styling — also rules that only change color.',
+    description: 'Mouse hotspots with @N: :hover/:focus CSS reveals, non-button pointers, tooltips (title, data-tooltip), disclosures (aria-haspopup, aria-expanded). '
+      + 'Included in open, outline, page and extract. within limits to a block, styling adds color-only rules.',
     inputSchema: { type: 'object', properties: { url: URL_P, tab: TAB, within: { type: 'string' }, styling: { type: 'boolean' }, max: { type: 'number' }, guest: GUEST } },
     run: async (a) => { const C = cap(a), t = await aim(C, a), rec = await hotspotsFor(C, t.tab, a); return { text: (t.opened ? 'tab ' + t.opened + '\n' : '') + (rec.text || 'no hotspots') + (rec.probed && !a.within ? '\n' + rec.probed.join('\n') : '') + (rec.file ? '\nfile: ' + rec.file : '') } },
   },
   {
     name: 'act',
-    description: 'Do steps (click, hover, type, key) and get back what changed, in one call: what appeared (outline with fresh @N), '
-      + 'buttons whose state or label changed ("1x" → "2x"), how many elements went away, the new URL. Waits for the effect itself (≤1.5 s) — no {"wait": ms} needed. '
-      + 'look: true — also a picture of the window. Nothing is undone.',
+    description: 'Run steps and report changes: new elements (outline with fresh @N), button states or labels, removed count, new URL. '
+      + 'Waits for the effect itself (≤1.5 s) — no {"wait": ms} needed. look:true adds a window screenshot. Nothing is undone. Bridge: stale @N can be skipped.',
     inputSchema: { type: 'object', properties: { tab: TAB, url: URL_P, steps: STEPS_FULL, viewport: VIEWPORT, look: { type: 'boolean' }, guest: GUEST }, required: ['steps'] },
     run: async (a) => {
       const C = cap(a), viaBridge = await C.isBridge(), v = viewports(a, viaBridge)[0]
@@ -1022,8 +1171,7 @@ const TOOLS = [
   },
   {
     name: 'probe',
-    description: 'Hover every "hover reveals" hotspot with the real mouse and report what appeared (tooltips, popups, hidden buttons). '
-      + 'limit (12); click: true — also click disclosures (risky ones like sign out, delete, buy are skipped; reopened state is closed); shots: true — PNG of each.',
+    description: 'Real mouse hover on each "hover reveals" hotspot (limit 12). Reports what appeared. click:true also tests disclosures (risky ones like sign out, delete, buy are skipped; reopened state is closed). shots:true saves each PNG.',
     inputSchema: { type: 'object', properties: { url: URL_P, tab: TAB, limit: { type: 'number' }, click: { type: 'boolean' }, shots: { type: 'boolean' }, guest: GUEST, out: OUT_P } },
     run: async (a) => {
       const C = cap(a)
@@ -1036,64 +1184,57 @@ const TOOLS = [
   },
   {
     name: 'freeze',
-    description: 'Bridge only: freeze the page — popups, tooltips and hover menus stay on screen, events do not reach the page, motion stops (timers, rAF, animations, video). '
-      + 'on: false — release. A setInterval started before the freeze is not stopped.',
+    description: 'Bridge only. Keep popups, tooltips and hover menus open. Block events and pause timers, rAF, animations and video. on:false releases. A setInterval started before the freeze is not stopped.',
     inputSchema: { type: 'object', properties: { tab: TAB, on: { type: 'boolean' } } },
     run: async (a) => ({ text: compact(await main.call('/freeze', { tab: a.tab, on: a.on !== false })) }),
   },
   {
     name: 'spec',
-    description: 'Measurements for "stand vs site": for each selector — box (x,y w×h), font (weight size/line-height family), color, background, '
-      + 'padding, border, radius, layout (flex/grid, gap, alignment), shadow, opacity, text. Colors in hex. One line per selector. '
-      + 'selectors — a list or {name: selector}; props — extra CSS properties; viewport — measure at this window size.',
+    description: 'Measure stand vs site at viewport size. One line per selector: box (x,y w×h), font (weight size/line-height family), color, background (hex colors), '
+      + 'padding, border, radius, flex/grid, gap, alignment, shadow, opacity, text. selectors: list or {name: selector}. props: extra CSS properties.',
     inputSchema: { type: 'object', properties: { selectors: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'object' }] }, props: { type: 'array', items: { type: 'string' } }, url: URL_P, tab: TAB, steps: STEPS, viewport: VIEWPORT, guest: GUEST }, required: ['selectors'] },
     run: async (a) => { const r = await doSpec(cap(a), a); return { text: (r.tabId ? 'tab ' + r.tabId + '\n' : '') + specText(r.spec) } },
   },
   {
     name: 'compare',
-    description: 'Compare two tabs — site and stand (localhost): the same spec on both, only the differences in the response ("selector.property: site → stand"), '
-      + 'px numbers within tolerance (0.5); for the box — size only (positions: true — coordinates too). a, b — {tab} or {url}. '
-      + 'Different classes on site and stand — {name: ["site selector", "stand selector"]}. shot: {select | from/to | full} — also PNGs of both to look at.',
-    inputSchema: { type: 'object', properties: { a: { type: 'object' }, b: { type: 'object' }, selectors: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'object' }] }, props: { type: 'array', items: { type: 'string' } }, viewport: VIEWPORT, tolerance: { type: 'number' }, positions: { type: 'boolean' }, shot: { type: 'object' }, full: { type: 'boolean', description: 'also return the measurements themselves' }, guest: GUEST, out: OUT_P }, required: ['a', 'b', 'selectors'] },
-    run: async (a) => { const r = await doCompare(cap(a), a); return { text: (r.same ? 'identical' : 'differences:\n' + r.diff.join('\n')) + '\n' + compact({ a: r.a, b: r.b, aSpec: r.aSpec, bSpec: r.bSpec }) } },
+    description: 'Compare site and local stand specs. a, b: {tab} or {url}. Different selectors: {name:["site","stand"]}. '
+      + 'Score first, worst 20 differences ("selector.property: site → stand"). tolerance: 0.5 px. Box size only unless positions:true adds coordinates. '
+      + 'shot: {select | from/to | full} saves both PNGs. pixels:true adds a diff PNG.',
+    inputSchema: { type: 'object', properties: { a: { type: 'object' }, b: { type: 'object' }, selectors: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'object' }] }, props: { type: 'array', items: { type: 'string' } }, viewport: VIEWPORT, tolerance: { type: 'number' }, positions: { type: 'boolean' }, shot: { type: 'object' }, pixels: { type: 'boolean' }, full: { type: 'boolean', description: 'all differences and measurements' }, guest: GUEST, out: OUT_P }, required: ['a', 'b', 'selectors'] },
+    run: async (a) => ({ text: compareText(await doCompare(cap(a), a), a.full) }),
   },
   {
     name: 'extract',
-    description: 'A block from the site into a stand one-to-one: the block\'s HTML (open shadow DOM included) and only its CSS — rules matching the block and descendants (with :hover, ::before), '
-      + 'inside their @media/@supports/@layer, @keyframes of used animations, @font-face of used fonts, CSS variable values and inherited styles from ancestors on a .mg-extract wrapper. '
-      + 'Image and font URLs are absolute. Writes <out>/extract-<name>.html (opens on its own) and .css next to it; inline — return HTML and CSS in the response.',
-    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'CSS selector of the block or @N' }, name: { type: 'string' }, url: URL_P, tab: TAB, reveal: { type: 'boolean', description: 'Default true: scroll to the end and back first so appear-on-scroll content and lazy images are in the capture; false — capture as is' }, steps: STEPS, viewport: VIEWPORT, inline: { type: 'boolean' }, guest: GUEST, out: OUT_P }, required: ['select'] },
+    description: 'Copy a block into a standalone stand: HTML with open shadow DOM, matching subtree CSS (including :hover, ::before) in original @media/@supports/@layer, '
+      + 'used @keyframes and @font-face, variables and inherited styles on .mg-extract. Absolute image and font URLs. '
+      + 'Writes <out>/extract-<name>.html and adjacent .css. inline returns both. motion includes scripted animations and pending hover transitions with target @N.',
+    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N' }, name: { type: 'string' }, url: URL_P, tab: TAB, reveal: { type: 'boolean', description: 'Default true: scroll to end and back for scroll reveals and lazy images. false captures as is.' }, steps: STEPS, viewport: VIEWPORT, inline: { type: 'boolean' }, guest: GUEST, motion: MOTION, out: OUT_P }, required: ['select'] },
     run: async (a) => ({ text: compact(await doExtract(cap(a), a)) }),
   },
   {
     name: 'try',
-    description: 'Try our CSS (and JS) on the live site: apply the stand styles to the page, take a PNG, restore the page. css — text, cssFile — path to a file; '
-      + 'js — code (it cannot be undone — the page reloads after the shot, reload: false — keep it). shot — what to capture ({select | from/to | full}, as in shot), '
-      + 'before: true — also a shot before. CSS only — "before" and "after" are taken in one command from one frame: animations paused, and if a feed changed in between, the pair is retaken.',
+    description: 'Test stand CSS on the live page, capture PNG, restore CSS. css: text, cssFile: path. js — code (it cannot be undone — the page reloads after the shot, reload: false — keep it). '
+      + 'shot: {select | from/to | full} as in shot. before:true adds a before shot. CSS-only pairs use one command and frame with animations paused, retrying if the feed changes.',
     inputSchema: { type: 'object', properties: { name: { type: 'string' }, url: URL_P, tab: TAB, css: { type: 'string' }, cssFile: { type: 'string' }, js: { type: 'string' }, reload: { type: 'boolean' }, shot: { type: 'object' }, before: { type: 'boolean' }, viewport: VIEWPORT, guest: GUEST, out: OUT_P } },
     run: async (a) => ({ text: compact(await doTry(cap(a), a)) }),
   },
   {
     name: 'restart',
-    description: 'Restart ir-capture on its port with the same options, and in the bridge also the extension from disk (if the version on disk is newer). '
-      + 'Call it when a response has ⚠ "restart it" or "the extension in Chrome is …". '
-      + 'mode: "bridge" when the person wants you to work in their own Chrome (their sign-ins), "own" — back to Mokt\'s Chrome. The MCP server itself is not restarted this way.',
-    inputSchema: { type: 'object', properties: { guest: GUEST, mode: { type: 'string', enum: ['bridge', 'own'], description: 'Switch: "bridge" — work in the person\'s own Chrome (their sign-ins) through the extension; "own" — Mokt\'s separate Chrome' } } },
+    description: 'Restart ir-capture with unchanged port and options. Bridge also reloads a newer extension from disk. '
+      + 'Call it when a response has ⚠ "restart it" or "the extension in Chrome is …". The MCP server itself is not restarted this way.',
+    inputSchema: { type: 'object', properties: { guest: GUEST, mode: { type: 'string', enum: ['bridge', 'own'], description: '"bridge": user Chrome with sign-ins via extension. "own": separate Mokt Chrome.' } } },
     run: async (a) => ({ text: compact(await doRestart(cap(a), a.mode)) }),
   },
   {
     name: 'run',
-    description: 'A script over many pages of the same kind in one call: intermediate results do not pass through the context, only the outcome comes back. '
-      + 'Work out the first page step by step (outline, shot, look at it), the rest with a script. The code is the body of an async JS function; only these are available: '
+    description: 'Batch similar pages without intermediate context. Work out the first page step by step (outline, shot, look at it), the rest with a script. Async JS body. Only these helpers: '
       + 'open(url, {idle}) · click("Text" | ".sel" | "@N", {within, role, nth, expect, cdp}) · expect("text" | {selector, text}) · wait(".sel" | ms) · idle(ms) · steps([...]) · '
       + 'evaluate(fn, ...args) — fn runs on the page · outline({select, exclude}) · page(name, {...as in page}) · shot(name, {...as in shot}) · duo(select, {name, ...}) · '
-      + 'rects({name: selector}) · spec(selectors) · extract(select, {name}) · hotspots() · probe({click, shots}) · freeze(true|false) — freeze (bridge) · viewport({width, height, dpr}) — for the following captures · useTab(id or part of URL) · log(...) · sleep(ms) · '
-      + 'The first open goes to a new tab of its own, closed at the end (keepTab: true — keep it); run does not touch the person\'s tab. '
-      + 'each(items, async (item, i) => ({...table row})) — an error in one item does not stop the run. return — what to return. '
-      + 'Response: each rows (ok or the reason), result, log, failedAll (404s in one list), sheet — an HTML sheet with all PNGs and rows. '
-      + 'No require, files or network — only the browser. Time limit — timeout, s (default 600); when it runs out, what was captured so far is returned. '
-      + 'Example: await each(urls, async (u) => { await open(u); await expect({ selector: "h1" }); const s = await evaluate(() => document.querySelector(".rank").textContent); '
-      + 'const p = await shot(u.split("/").pop(), { select: ".card", padding: 16, hideFixed: true }); return { rank: s, png: p.path, rect: p.clip } })',
+      + 'rects({name: selector}) · spec(selectors) · compare(options) · extract(select, {name}) · hotspots() · probe({click, shots}) · freeze(true|false) — freeze (bridge) · viewport({width, height, dpr}) — for the following captures · useTab(id or part of URL) · log(...) · sleep(ms) · '
+      + 'First open uses a new tab, closed on exit unless keepTab:true. run does not touch the person\'s tab. '
+      + 'each(items, async (item, i) => ({...row})) continues on item errors. Returns each rows (ok or reason), result (your return value), log, failedAll (404s), sheet (HTML with PNGs and rows). '
+      + 'No require, files or network — only the browser. Timeout returns partial results. '
+      + 'Example: await each(urls, async (u,i) => { await open(u); await expect({selector:"h1"}); return {png:(await shot("card"+i,{select:".card"})).path} })',
     inputSchema: {
       type: 'object',
       properties: { code: { type: 'string' }, tab: TAB, viewport: VIEWPORT, guest: GUEST, keepTab: { type: 'boolean' }, timeout: { type: 'number', description: 'seconds, default 600' } },
@@ -1113,18 +1254,14 @@ async function onMessage(m) {
         protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18',
         capabilities: { tools: {} },
         serverInfo: { name: 'mokt', title: 'Mokt', version: VERSION, websiteUrl: 'https://mokt.dev/', icons: [{ src: 'https://mokt.dev/icon-512.png', mimeType: 'image/png', sizes: ['512x512'] }] },
-        instructions: 'Mokt (in Russian «Мокт»; speech-to-text often writes it as "mocked", "mockt" or «мокед» — same thing; by voice «мокни сайт») is a design tool: it makes local working copies and screenshots of web pages the user opens — to review a site, compare it with a layout, '
-          + 'or build a stand to refine and show to developers. A copy stays on the user\'s machine, like the browser\'s Save Page As; Mokt publishes nothing. '
-          + 'It gives the whole page as HTML for a stand (page), PNGs of pages and blocks at the needed width (shot, duo), '
-          + 'states after clicks and hovers, and helps work out how a site is built: buttons, modals, states, requests. '
-          + 'Asked for a copy of a page — call page: its file is the finished copy, do not rebuild it with your own scripts. '
-          + 'Order: tabs → open (a new tab, pass its id as tab after that) → outline (structure and relations, cheap) → page / shot; eval — read data; '
-          + 'spec / compare — measure and check "stand vs site"; extract — a block with its CSS into a stand; try — try our CSS on the site; '
-          + 'run — pages of the same kind with a script in one call; close — close your tab; ⚠ "restart it" in a response — call restart. '
-          + 'Do not read the stand HTML in full — use outline to understand a page. guest: true — the page without signing in. '
-          + 'Hotspots (what expands on hover, pointer cursors, tooltips, disclosures) come by themselves: open — a summary, outline — the map, '
-          + 'page — the map and a hover walk in a file next to the stand, extract — hotspots inside the block. No need to ask separately; deeper — probe (click, shots). '
-          + 'Results go to ' + OUT + '. Moving to Figma is done by the Figma extension or the Mokt Figma plugin, not by this server.',
+        instructions: 'Mokt («Мокт»; speech-to-text may write "mocked", «мокед»; «мокни сайт») — a design tool: local copies and screenshots of pages '
+          + 'the user opens, to review a site, compare it with a layout or build a stand for developers. Copies stay on this machine; Mokt publishes nothing. '
+          + 'A copy of a page — call page: its file is the finished copy, do not rebuild it with your own scripts. '
+          + 'Order: tabs → open (pass its id as tab) → outline (structure, cheap; never read stand HTML in full) → page / shot (PNG) / duo. '
+          + 'act — clicks and hovers; eval — read data; spec / compare — stand vs site; extract — a block with CSS; try — our CSS on the site; '
+          + 'run — many pages in one call; close — your tab; "restart it" in a reply — call restart. guest: true — signed out. '
+          + 'Hotspots and motion timings come by themselves (open/outline — summary, extract — the block, page — files next to the stand): take them, do not guess; deeper — probe. '
+          + 'Bridge replies flag person actions since your last call. Results: ' + OUT + '. Figma import is done by the Figma extension or the Mokt Figma plugin.',
       })
     case 'ping': return reply({})
     case 'tools/list': return reply({ tools: TOOLS.map(({ run, ...t }) => ({ ...t, annotations: ANNOTATIONS[t.name] })) })
@@ -1135,13 +1272,16 @@ async function onMessage(m) {
       let notes = []
       try { notes = await staleNotes(cap(a)) } catch (_e) {  }
       const head = notes.length ? '⚠ ' + notes.join('\n⚠ ') + '\n' : ''
+      const ctx = { tabs: new Set(), lines: [], multi: ['compare', 'run'].includes(t.name),
+        ref: t.name === 'act' && Array.isArray(a.steps) && a.steps.some((s) => s?.click?.ref || [s?.click, s?.type, s?.hover, s?.scroll].some((v) => /^@\d+$/.test(v))) }
+      const prefix = () => ctx.lines.length ? ctx.lines.join('\n') + '\n' + head : head
       try {
-        const r = await t.run(a)
-        return reply({ content: [{ type: 'text', text: head + r.text }].concat(r.images || []) })
+        const r = await journalCall.run(ctx, () => t.run(a))
+        return reply({ content: [{ type: 'text', text: prefix() + r.text }].concat(r.images || []) })
       } catch (e) {
         const msg = (e && e.message) || (typeof e === 'string' ? e : '') || 'no message (' + ((e && e.name) || typeof e) + '): call again; if it repeats — restart'
         log('error', t.name + ':', (e && e.stack) || msg)
-        return reply({ content: [{ type: 'text', text: head + 'Error: ' + msg }], isError: true })
+        return reply({ content: [{ type: 'text', text: prefix() + 'Error: ' + msg }], isError: true })
       }
     }
     default:

@@ -150,6 +150,23 @@ async function evalRepl(cdp, expression) {
   cdp.send('Runtime.releaseObject', { objectId: o.objectId }).catch(() => {})
   return v.result.value
 }
+const HOVER_EVENTS = ['mouseenter', 'mouseover', 'pointerenter', 'pointerover']
+async function markListeners(cdp) {
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'document.body' })
+  if (!result.objectId) return
+  const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId, depth: -1 })
+  cdp.send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => {})
+  const found = new Map()
+  for (const l of listeners) if (HOVER_EVENTS.includes(l.type) && l.backendNodeId) found.set(l.backendNodeId, (found.get(l.backendNodeId) || new Set()).add(l.type))
+  await cdp.send('DOM.getDocument', { depth: 0 })
+  const ids = [...found.keys()]
+  if (ids.length) {
+    const { nodeIds } = await cdp.send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: ids })
+    await Promise.all(nodeIds.map((nodeId, i) => nodeId && cdp.send('DOM.setAttributeValue', { nodeId, name: 'data-mg-ev', value: [...found.get(ids[i])].join(' ') }).catch(() => {})))
+  }
+  await evaluate(cdp, 'document.documentElement.setAttribute("data-mg-ev-read", "")')
+}
+const UNMARK_LISTENERS = 'document.documentElement.removeAttribute("data-mg-ev-read"), document.querySelectorAll("[data-mg-ev]").forEach((e) => e.removeAttribute("data-mg-ev"))'
 async function goto(cdp, url) {
   let h
   const loaded = new Promise((res) => { h = (m) => { if (m.method === 'Page.loadEventFired') res() }; cdp.on(h) })
@@ -567,7 +584,11 @@ async function serve() {
     try {
       if (body.width) await setMetrics(cdp, { width: body.width, height: body.height || 900, deviceScaleFactor: body.dpr || 1, mobile: false })
       if (route === '/goto') { await goto(cdp, body.url); return { url: await evaluate(cdp, 'location.href') } }
-      if (route === '/eval') return evalOut(await evalRepl(cdp, body.js || body.eval || ''))
+      if (route === '/eval') {
+        if (body.listeners) await markListeners(cdp).catch(() => {})
+        try { return evalOut(await evalRepl(cdp, body.js || body.eval || '')) }
+        finally { if (body.listeners) await evaluate(cdp, UNMARK_LISTENERS).catch(() => {}) }
+      }
       if (route === '/steps') {
         if (body.url) await goto(cdp, body.url)
         const trace = []

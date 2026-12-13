@@ -1,6 +1,6 @@
 # Mokt — Privacy Policy
 
-Effective 10 December 2026, updated 12 December 2026. Applies to the Mokt agent plugin: the `mokt` MCP server
+Effective 10 December 2026, updated 12 December 2026. Applies to the Mokt MCP server (`mokt`)
 and the Mokt skill, in Claude Code, Codex and ChatGPT, and to the Mokt extension for Chrome. The same text is at https://mokt.dev/privacy/.
 
 ## In short

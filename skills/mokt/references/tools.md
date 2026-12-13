@@ -49,6 +49,13 @@ if it is free, start Mokt's own Chrome), `bridge` (start the bridge), or `attach
 7. Data from the page: `eval`, or `evaluate` inside `run`, not the stand HTML. Style values: `spec`.
 8. Your own tab: `close` it (the human goes back to the tab that was active).
 
+**The person's actions (bridge).** In the person's own Chrome they may click, type or close a dialog between your
+calls. When that happens, the next response starts with a line like
+`since your last call (#12→#15): person clicked "Confirm" · dialog "Delete?" closed · address → /orders`.
+Take it into account and avoid repeating what they already did. `⚠ the page changed since you looked` means old `@N`
+may point elsewhere — run `outline` again before clicking by number. What the person typed is never shown, only the
+field. No line — no new actions by the person.
+
 **Tabs.** `url` without `tab` on `open`, `outline`, `scan`, `shot`, `spec`, `extract`, `try` opens a new
 **inactive** tab (its id is in the response): the human keeps their own tab in front. Chrome does not render a
 background tab by itself, so for snapshots and steps (`shot`, `try`, `page`, `duo`, `act`, `run`) the bridge turns on
@@ -76,21 +83,21 @@ Mokt finds the "live" parts of a page that you cannot see without a mouse, witho
 The map:
 
 ```
-hotspots: 4 (hover reveals 1 · cursor 1 · tooltips 1 · expands 1)
-hover reveals (1):
-  div.player @6 «kenji1337» → div.pop (hidden now) (opacity)
+hotspots: 4 (hover shows 1 · js hover 0 · cursor 1 · tooltips 1 · expands 1)
+hover shows (1):
+  div.player @6 «Player 1» → div.pop (hidden now) (opacity)
 expands (1):
   button.more @9 «More» → menu [closed]
-cursor without a button (1):
+pointer cursor, not a button (1):
   div.map-tile @7 · cursor pointer «bhop_1» · onclick
 tooltips (1):
   span.rank @8 — «Rank 12: Guardian»
-what appears (pass over 1 hotspots):
+what appears (walk over 1 points):
   hover on div.player @6 → appeared: div.pop 176×46 «Stats: 1250 Elo, 64% wins»
 ```
 
-Sources: `:hover` / `:focus` rules from CSS (what they show on hover, even what is hidden right now), a custom cursor
-without a button (div "buttons"), `title` and `data-tooltip`, `aria-haspopup` / `aria-expanded`. Identical ones are
+Sources: `:hover` / `:focus` rules from CSS (what they show on hover, even what is hidden right now), hover handled by scripts (`js hover`: menus that open on hover), a custom cursor without a button
+(div "buttons"), tooltips, disclosures. Identical ones are
 shown as "×N". `@N` numbers are shared with `outline`: step `{"hover":"@6"}`. The latest map of a page is also saved to
 `~/Downloads/mokt/hotspots/<site>/<path>.txt`. The automatic pass only hovers and never clicks anything.
 
@@ -99,6 +106,29 @@ are skipped; whatever opens is closed with the same click; if the address change
 PNG of everything that appears; `limit` is how many hotspots (12). `hotspots` returns the map on its own (`within`:
 inside a block; `styling`: also rules that only change color). `freeze` is the extension's freeze (bridge): a hover
 tooltip stays on screen.
+
+## Motion timings, automatically
+
+Duration, delay, easing and keyframes are known to the browser: take them from Mokt, do not guess. Mokt includes
+timings by default (`motion: false` turns it off): `outline` ends with a short summary (up to 3 entries per section),
+`extract` returns `motion` for the block (also as a comment in the file), `page` writes the full list to a
+`.motion.txt` file next to the stand. No motion found — no summary and no file.
+
+```
+motion: 2 running, 2 declared (on 4 elements) · prefers-reduced-motion rules: 1
+running now (duration easing [delay] [repeats] · target · keyframes):
+  animation spin 1.2s linear ∞ · div.loader @4 · transform rotate(0deg) → rotate(360deg)
+  script #pulse 900ms cubic-bezier(.4,0,.2,1) ∞ alternate · span.badge @5 · opacity 0.4 → 1
+declared — starts on hover / state change (most used first):
+  transition transform 250ms cubic-bezier(.2,0,0,1), box-shadow 250ms ease-out delay 50ms · div.card ×3 @1
+  animation pop 320ms ease-out fill both (not running) · div.modal @6 · opacity 0 → 1@60% → 1
+```
+
+`running`: animations and transitions playing now, from CSS or scripts (`scroll-driven` instead of a duration:
+driven by scroll). `declared`: transitions and animations that start on hover or a state change; identical ones are
+merged, most used first. `gsap tweens`: GSAP animations, when the page uses GSAP. Not visible: script animations that
+already finished and were removed, and motion a script draws frame by frame: trigger it with `act`, then `extract`
+the block.
 
 ## Loss collector, automatically
 
@@ -162,7 +192,12 @@ layers above the page:
   elements get the next numbers. After a reload (`page` with `url`, `run` with `open`) use text or a selector;
   `selectors: true` prints selectors for buttons without unique text;
 - `select`: only that block; `exclude: "chrome"`: without header, nav, aside, footer; or a list of selectors;
-- `max`: line limit (400).
+- `max`: line limit (400);
+- what the agent can actually reach: `modal open: <name> · N controls under it are covered` at the top when a dialog
+  blocks the page (a small cookie banner or chat usually does not); `⚠ cut ↓` — the block runs past the window
+  (scroll first); `⚠ clipped by div.x` — a parent cuts it off; `⚠ covered by …` — something lies on top of the control;
+- `visible: true` — only what is on screen now (fully covered controls are left out); `covered: true` — also list the
+  controls hidden under a modal.
 
 ### `page`: the page as one HTML file
 
@@ -275,11 +310,17 @@ properties. One call instead of a dozen `eval`s.
 ### `compare`: site vs stand
 
 `{"a": {"tab": 12}, "b": {"url": "http://localhost:8791/stand.html"}, "selectors": {...}, "viewport": {"width": 1920}}`
-runs the same `spec` on both; the response has only the differences: `header.radius: 16px … → 12px …`. "match" means it
-carried over one to one. Numbers in px use a `tolerance` (0.5). For the box only the size is compared (the block sits
+runs the same `spec` on both; the response is a score and the differences: `header.radius: 16px … → 12px …`.
+Numbers in px use a `tolerance` (0.5). For the box only the size is compared (the block sits
 in different places); `positions: true` compares coordinates too. The match count `n` is not compared. If the classes
 on the site and in the stand differ, give selectors for each side: `{"title": [".info", ".hlf-titlerow"]}`.
 `shot: {select: …}` also takes a PNG of both for a visual check.
+
+The first line is a score and a verdict: `score 97/100 · match — 1 style`. Verdicts: `match` (95+), `close` (80+),
+`partial` (50+), `different` — `match` allows small differences, so read the lines. The worst differences come first
+(a missing block before a slight color difference); the
+short answer shows 20 lines, `… N more (full: true — all)`. `pixels: true` with `shot` adds a map where differing
+pixels are red; very long full-page shots are compared from the top, and the answer says how much.
 
 ### `extract`: a block from the site into a stand, one to one
 

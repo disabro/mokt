@@ -36,4 +36,6 @@ Read only the part the task needs:
 - Understand a page with `outline`, never by reading the stand HTML.
 - Open a state and freeze it in one command: `"steps": [{ "click": "@7", "input": "cdp" }, { "freeze": true }]`.
 - Look at the result: open the PNG; read `losses` in the `page` response.
+- In the person's Chrome, a response may start with `since your last call (#…): …` — the person acted between your
+  calls; avoid repeating it, and re-run `outline` if it warns that the page changed.
 - Never search for or paste the bridge key — the person pastes it into the extension options.

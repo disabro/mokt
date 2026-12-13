@@ -9,9 +9,11 @@ function irOutline(o) {
   const ROLE = { dialog: 'dialog', alertdialog: 'dialog', menu: 'menu', menubar: 'menu', listbox: 'listbox', tablist: 'tabs', tabpanel: 'tabpanel', navigation: 'nav', banner: 'header', contentinfo: 'footer', main: 'main', tooltip: 'tooltip', list: 'list', grid: 'table', radiogroup: 'radiogroup', toolbar: 'toolbar' }
   const clean = (s, n) => { s = (s || '').replace(/\s+/g, ' ').trim(); return s.length > (n || 60) ? s.slice(0, (n || 60) - 1) + '…' : s }
   const q = (s) => '"' + s.replace(/"/g, "'") + '"'
-  const cs = (e) => getComputedStyle(e)
+  const styles = new Map(), rects = new Map()
+  const cs = (e) => styles.get(e) || styles.set(e, getComputedStyle(e)).get(e)
+  const rect = (e) => rects.get(e) || rects.set(e, e.getBoundingClientRect()).get(e)
   const visible = (e) => {
-    const r = e.getBoundingClientRect(), s = cs(e)
+    const r = rect(e), s = cs(e)
     return s.display !== 'none' && s.visibility !== 'hidden' && +s.opacity > 0.01 && (r.width > 1 && r.height > 1 || s.display === 'contents')
   }
   const hashy = (c) => /^(sc-|css-|jsx-)|[0-9a-f]{5,}|^_/i.test(c) || /^(?=.*[a-z])(?=.*[A-Z])[a-zA-Z]{5,7}$/.test(c)
@@ -47,7 +49,7 @@ function irOutline(o) {
   const ref = (e) => { if (!e.hasAttribute('data-mg')) e.setAttribute('data-mg', ++next); return ' @' + e.getAttribute('data-mg') }
   const textCount = new Map()
   const interactive = (e) => e.matches('a[href], button, [role=button], [role=tab], [role=menuitem], [role=option], [role=link], [role=checkbox], [role=switch], summary, input, select, textarea, [onclick], [tabindex="0"]')
-  for (const e of root.querySelectorAll('a[href], button, [role=button], [role=tab], [role=menuitem], summary')) { const t = label(e); if (t) textCount.set(t, (textCount.get(t) || 0) + 1) }
+  if (o.selectors) for (const e of root.querySelectorAll('a[href], button, [role=button], [role=tab], [role=menuitem], summary')) { const t = label(e); if (t) textCount.set(t, (textCount.get(t) || 0) + 1) }
 
   function states(e) {
     const s = []
@@ -87,19 +89,151 @@ function irOutline(o) {
       return kind + ' ' + (t ? q(t) : '(icon ' + (iconName(e) || '?') + ')') + states(e) + relation(e) + ref(e) + (byText || !o.selectors ? '' : ' ' + sel(e))
     }
     if (tag === 'IMG' || tag === 'svg' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'PICTURE') {
-      const r = e.getBoundingClientRect()
+      const r = rect(e)
       if (r.width < 48 && r.height < 48) return null
       return (tag === 'IMG' || tag === 'PICTURE' ? 'img' : tag.toLowerCase()) + (e.alt ? ' ' + q(clean(e.alt, 40)) : '') + ' ' + Math.round(r.width) + '×' + Math.round(r.height)
     }
     const land = (role && ROLE[role]) || LAND[tag]
     const t = ownText(e)
-    if (land) { const r = e.getBoundingClientRect(); return land + (goodClass(e) ? ' .' + goodClass(e) : '') + (e.getAttribute('aria-label') ? ' ' + q(clean(e.getAttribute('aria-label'), 40)) : '') + ' ' + Math.round(r.width) + '×' + Math.round(r.height) + states(e) + (e.id && !hashy(e.id) ? ' #' + e.id : '') }
+    if (land) { const r = rect(e); return land + (goodClass(e) ? ' .' + goodClass(e) : '') + (e.getAttribute('aria-label') ? ' ' + q(clean(e.getAttribute('aria-label'), 40)) : '') + ' ' + Math.round(r.width) + '×' + Math.round(r.height) + states(e) + (e.id && !hashy(e.id) ? ' #' + e.id : '') }
     if (tag === 'LABEL' && e.control) return null
     if (t) return 'text ' + q(t)
     const al = e.getAttribute('aria-label')
-    if (al && e.getAttribute('aria-hidden') !== 'true') { const r = e.getBoundingClientRect(); return 'label ' + q(clean(al, 60)) + ' ' + Math.round(r.width) + '×' + Math.round(r.height) + ref(e) }
+    if (al && e.getAttribute('aria-hidden') !== 'true') { const r = rect(e); return 'label ' + q(clean(al, 60)) + ' ' + Math.round(r.width) + '×' + Math.round(r.height) + ref(e) }
     return null
   }
+  const W = innerWidth, H = innerHeight, clips = new Map(), scrolls = new Map()
+  function bounds(e) {
+    if (!e || e === document.documentElement) return null
+    if (clips.has(e)) return clips.get(e)
+    const s = cs(e), parent = s.position === 'fixed' ? null : bounds(e.parentElement)
+    const x = s.overflowX !== 'visible', y = s.overflowY !== 'visible'
+    const mask = /^inset\(([^)]*)\)/.exec(s.clipPath)
+    let box = parent
+    if (x || y || mask) {
+      const r = rect(e), sx = r.width / e.offsetWidth || 1, sy = r.height / e.offsetHeight || 1
+      const left = r.left + e.clientLeft * sx, top = r.top + e.clientTop * sy
+      box = { parent, e, l: x ? left : -Infinity, r: x ? left + e.clientWidth * sx : Infinity,
+        t: y ? top : -Infinity, b: y ? top + e.clientHeight * sy : Infinity }
+      if (mask) {
+        const [a, b = a, c = a, d = b] = mask[1].split(' round ')[0].split(/\s+/)
+        const px = (v, h) => parseFloat(v) * (v.endsWith('%') ? (h ? r.height : r.width) / 100 : h ? sy : sx)
+        box.l = Math.max(box.l, r.left + px(d)); box.r = Math.min(box.r, r.right - px(b))
+        box.t = Math.max(box.t, r.top + px(a, true)); box.b = Math.min(box.b, r.bottom - px(c, true))
+      }
+      if (/auto|scroll/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 1) {
+        scrolls.set(e, ' scrolls ' + (e.scrollTop > 1 ? '↑' : '') + (e.scrollTop + e.clientHeight < e.scrollHeight - 1 ? '↓' : ''))
+      }
+    }
+    clips.set(e, box)
+    return box
+  }
+  const area = new Map()
+  function view(e) {
+    if (area.has(e)) return area.get(e)
+    const r = rect(e)
+    let l = r.left, t = r.top, b = r.bottom, right = r.right, by
+    const fixed = cs(e).position === 'fixed' || e.matches(':modal')
+    for (let p = fixed ? null : bounds(e.parentElement); p; p = p.parent) {
+      if (l < p.l || right > p.r || t < p.t || b > p.b) {
+        by ||= p.e
+        l = Math.max(l, p.l); right = Math.min(right, p.r); t = Math.max(t, p.t); b = Math.min(b, p.b)
+      }
+    }
+    const a = { l: Math.max(0, l), t: Math.max(0, t), r: Math.min(W, right), b: Math.min(H, b), by }
+    a.on = a.r > a.l && a.b > a.t
+    a.cut = a.on ? (t < 0 ? '↑' : '') + (b > H ? '↓' : '') + (l < 0 ? '←' : '') + (right > W ? '→' : '') : ''
+    area.set(e, a)
+    return a
+  }
+  const modalSelector = 'dialog[open],[role="dialog"],[aria-modal="true"]'
+  function topLayer() {
+    const candidates = [...document.querySelectorAll(modalSelector)].reverse()
+    for (const e of candidates) if (visible(e) && view(e).on && e.matches(':modal')) return e
+    const big = (e) => { const a = view(e); return (a.r - a.l) * (a.b - a.t) >= W * H / 2 }
+    for (const e of candidates) {
+      if (!visible(e) || !view(e).on) continue
+      if (e.getAttribute('aria-modal') === 'true' || big(e)) return e
+      for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (cs(p).position === 'fixed' && big(p)) return e
+    }
+    for (const [x, y] of [[.5, .5], [.25, .25], [.75, .75], [.75, .25], [.25, .75]]) {
+      for (let e = document.elementFromPoint(W * x, H * y); e && e !== document.body; e = e.parentElement) {
+        if (cs(e).position !== 'fixed') continue
+        const a = view(e)
+        if ((a.r - a.l) * (a.b - a.t) >= W * H / 2) return e
+      }
+    }
+  }
+  const modal = topLayer(), under = new Set(), hits = new Map()
+  function cover(e) {
+    if (hits.has(e)) return hits.get(e)
+    const a = view(e)
+    let other = null, blocked = 0
+    if (a.on && cs(e).pointerEvents !== 'none') {
+      for (const [x, y] of [[.5, .5], [.18, .18], [.82, .18], [.18, .82], [.82, .82]]) {
+        const top = document.elementsFromPoint(a.l + x * (a.r - a.l), a.t + y * (a.b - a.t))[0]
+        if (!top || e.contains(top) || top.contains(e)) continue
+        blocked++
+        if (modal && (modal.contains(top) || top.contains(modal) || (cs(top).position === 'fixed' && (view(top).r - view(top).l) * (view(top).b - view(top).t) >= W * H / 2))) { other = modal; under.add(e) }
+        else other ||= top
+      }
+    }
+    const hit = { other, full: blocked === 5 }
+    hits.set(e, hit)
+    return hit
+  }
+  const short = (e) => e.id ? '#' + CSS.escape(e.id) : e.tagName.toLowerCase() + (goodClass(e) ? '.' + CSS.escape(goodClass(e)) : '')
+  const cuttable = (e) => { const a = view(e), r = rect(e); return a.cut && r.height <= H && r.width <= W }
+  const cutHere = (e) => { const p = e.parentElement; return cuttable(e) && !(p && p !== document.documentElement && cuttable(p) && view(p).cut === view(e).cut) }
+  const clipHere = (e) => { const a = view(e), p = e.parentElement; return a.by && !(p && p !== document.documentElement && view(p).by === a.by) }
+  function annotate(e, text, control) {
+    const a = view(e)
+    if (cutHere(e)) {
+      text += ' ⚠ cut ' + a.cut
+      if (/^(text|h[1-6]) /.test(text) && e.childNodes.length === 1 && e.firstChild.nodeType === 3 && e.firstChild.length <= 512) {
+        const range = document.createRange()
+        range.selectNodeContents(e)
+        let total = 0, shown = 0
+        for (const r of range.getClientRects()) {
+          total += r.width
+          if (r.bottom > a.t && r.top < a.b) shown += Math.max(0, Math.min(r.right, a.r) - Math.max(r.left, a.l))
+        }
+        if (total && shown < total) text += ' (~' + Math.round(shown / total * e.firstChild.length) + ' chars visible)'
+      }
+    }
+    if (clipHere(e)) text += ' ⚠ clipped by ' + short(a.by)
+    if (control && a.on) {
+      const { other } = cover(e)
+      if (other) text += ' ⚠ covered by ' + short(other) + ref(other)
+    }
+    return text + (scrolls.get(e) || '')
+  }
+
+  const labels = new Map()
+  function describe(e) {
+    if (labels.has(e)) return labels.get(e) || (scrolls.has(e) ? short(e) : null)
+    const base = line(e)
+    const text = base || (scrolls.has(e) ? short(e) : null)
+    labels.set(e, text)
+    return text
+  }
+  function keep(e) {
+    if (SKIP.has(e.tagName) || !visible(e) || (EXCL && e !== root && e.matches(EXCL))) return false
+    if (e === modal && e !== root) return false
+    if (!o.visible && !modal) return true
+    const a = view(e)
+    if (o.visible && !a.on && (!e.children.length || interactive(e))) return false
+    if (o.visible && modal && !modal.contains(e) && !e.contains(modal) && !interactive(e)) {
+      const m = view(modal)
+      if (modal.matches(':modal') || a.l >= m.l && a.r <= m.r && a.t >= m.t && a.b <= m.b && !e.children.length) return false
+    }
+    if (a.on && (interactive(e) || e.hasAttribute('aria-label') && / @\d+/.test(describe(e) || ''))) {
+      const hit = cover(e)
+      if ((o.visible && hit.full) || (!o.covered && under.has(e))) return false
+    }
+    return true
+  }
+  const format = (e, s) => annotate(e, s, / @\d+/.test(s))
   const shape = (e) => e.tagName + '.' + goodClass(e) + '(' + [...e.children].slice(0, 6).map((c) => c.tagName + '.' + goodClass(c)).join(',') + ')'
   const out = []; let cut = false
   const push = (d, s) => { if (out.length >= MAX) { cut = true; return false } out.push('  '.repeat(d) + s); return true }
@@ -107,24 +241,34 @@ function irOutline(o) {
   function walk(e, d, inLayer) {
     if (cut || SKIP.has(e.tagName) || !visible(e) || (EXCL && e !== root && e.matches(EXCL))) return
     const s = cs(e)
-    if (e !== root && !inLayer && (s.position === 'fixed' || (s.position === 'absolute' && +s.zIndex >= 100)) && e.getBoundingClientRect().width > 40) {
+    if (e !== root && !inLayer && (s.position === 'fixed' || (s.position === 'absolute' && +s.zIndex >= 100)) && rect(e).width > 40) {
       layers.push(e); return
     }
-    const l = line(e)
+    bounds(e)
+    let base = describe(e)
+    if (!base && e !== root && e.tagName === 'DIV' && (e.id || goodClass(e)) && (cutHere(e) || clipHere(e))) base = short(e)
+    const l = base && (!o.visible || view(e).on) ? format(e, base) : null
     const nd = l ? d + 1 : d
     if (l && !push(d, l)) return
     if (d > DEPTH) return
     if (l && /^((link|button|tab|menuitem|option|toggle|summary|h[1-6]|img|text) |field:)/.test(l)) return
-    const kids = [...e.children].filter((c) => !SKIP.has(c.tagName) && visible(c))
+    const kids = [...e.children].filter(keep)
     for (let i = 0; i < kids.length; i++) {
       let j = i + 1; const sh = shape(kids[i])
       while (j < kids.length && shape(kids[j]) === sh) j++
       const run = kids.slice(i, j)
-      const simple = run.map((k) => { const x = line(k); return x && !k.children.length || (x && /^(link|button|tab|menuitem|option|toggle) /.test(x)) ? x : null })
-      if (run.length >= 2 && simple.every(Boolean)) {
-        const joined = simple.join(' · ')
-        if (!push(nd, joined.length > 600 ? simple.slice(0, 8).join(' · ') + ' · … ' + (simple.length - 8) + ' more' : joined)) return
-      } else if (run.length >= 3) {
+      if (!o.covered && !o.visible && !modal && run.length > 60 && /^(BUTTON|A|INPUT)$/.test(run[0].tagName) &&
+        (run[0].tagName !== 'A' || run.every((k) => k.hasAttribute('href')))) {
+        if (!push(nd, run.slice(0, 8).map((k) => format(k, describe(k))).join(' · ') + ' · … ' + (run.length - 8) + ' more')) return
+        i = j - 1
+        continue
+      }
+      const simple = run.map((k) => { const x = describe(k); return x && !k.children.length || (x && /^(link|button|tab|menuitem|option|toggle) /.test(x)) ? x : null })
+      if (run.length >= 2 && simple.every(Boolean) && (!o.visible || run.every((k) => view(k).on))) {
+        const count = simple.join(' · ').length > 600 && !o.covered ? 8 : simple.length
+        const joined = simple.slice(0, count).map((x, n) => format(run[n], x)).join(' · ')
+        if (!push(nd, joined + (count < simple.length ? ' · … ' + (simple.length - count) + ' more' : ''))) return
+      } else if (run.length >= 3 && !o.visible) {
         walk(kids[i], nd, inLayer)
         const texts = run.slice(1).map((k) => clean(k.innerText, 24)).filter(Boolean)
         if (!push(nd, '… ×' + (run.length - 1) + ' more like this' + (goodClass(kids[i]) ? ' .' + goodClass(kids[i]) : '') + (texts.length ? ': ' + texts.slice(0, 6).map(q).join(', ') + (texts.length > 6 ? ', …' : '') : ''))) return
@@ -134,17 +278,28 @@ function irOutline(o) {
   }
   const de = document.documentElement
   out.push('page ' + q(clean(document.title, 70)) + ' ' + location.href.slice(0, 100) + ' · window ' + innerWidth + '×' + innerHeight + ' · height ' + de.scrollHeight + (scrollY ? ' · scrolled ' + Math.round(scrollY) : ''))
-  walk(root, 0)
+  const height = de.scrollHeight, space = height - H, screens = Math.max(1, Math.ceil(height / H))
+  out[0] += ' · ' + (scrollY <= 1 ? 'top' : scrollY >= space - 1 ? 'bottom' : '~' + Math.round(scrollY * 100 / space) + '%') + ' · ~' + screens + (screens === 1 ? ' screen' : ' screens')
+  if (modal && root.contains(modal)) walk(modal, 0, true)
+  if (root !== modal && keep(root)) walk(root, 0, modal?.contains(root))
+
   if (layers.length && !cut) {
     out.push('layers over the page:')
     for (const e of layers.slice(0, 15)) {
-      const r = e.getBoundingClientRect()
+      const r = rect(e)
       const l = (line(e) || 'layer ' + Math.round(r.width) + '×' + Math.round(r.height))
-      push(1, l + ' · ' + cs(e).position + ' z=' + cs(e).zIndex + ' at ' + Math.round(r.left) + ',' + Math.round(r.top) + (/ @\d+$/.test(l) ? '' : ref(e)))
+      if (o.visible && !view(e).on) continue
+      if (modal && !e.contains(modal) && (() => { const a = view(e); return (a.r - a.l) * (a.b - a.t) >= W * H / 2 })()) continue
+      push(1, annotate(e, l, true) + ' · ' + cs(e).position + ' z=' + cs(e).zIndex + ' at ' + Math.round(r.left) + ',' + Math.round(r.top) + (/ @\d+$/.test(l) ? '' : ref(e)))
       const before = out.length
-      for (const k of [...e.children]) walk(k, 2, true)
+      for (const k of [...e.children].filter(keep)) walk(k, 2, true)
       if (out.length - before > 60) out.splice(before + 60, out.length - before - 60, '    …')
     }
+  }
+  if (modal) {
+    const title = modal.getAttribute('aria-label') || document.getElementById(modal.getAttribute('aria-labelledby') || '')?.innerText
+      || modal.querySelector('h1,h2,h3,[role="heading"]')?.innerText || short(modal)
+    out.splice(1, 0, 'modal open: ' + clean(title, 50) + ' · ' + under.size + ' controls under it are covered')
   }
   if (cut) out.push('… cut at ' + MAX + ' lines — narrow select or raise max')
   return out.join('\n')
