@@ -26,7 +26,8 @@
     "scripting",
     "debugger",
     "alarms",
-    "storage"
+    "storage",
+    "tabGroups"
   ],
   "options_ui": {
     "page": "options.html",

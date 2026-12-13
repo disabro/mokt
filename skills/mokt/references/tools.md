@@ -24,9 +24,13 @@ claude mcp add mokt -- node <path>/tools/mokt-mcp.js
 Claude Desktop, in `claude_desktop_config.json`:
 `{ "mcpServers": { "mokt": { "command": "node", "args": ["<path>/tools/mokt-mcp.js"] } } }`
 
-Check: `/mcp` → `mokt` has 19 tools (`tabs`, `open`, `close`, `outline`, `scan`, `act`, `page`, `shot`,
-`eval`, `duo`, `hotspots`, `probe`, `freeze`, `spec`, `compare`, `extract`, `try`, `restart`, `run`). Fewer
-means an old process is running: reconnect.
+Check: `/mcp` → `mokt` defaults to 20 tools (`tabs`, `open`, `close`, `outline`, `scan`, `act`, `page`, `shot`,
+`eval`, `duo`, `hotspots`, `probe`, `freeze`, `spec`, `compare`, `extract`, `try`, `restart`, `run`, `similar`).
+
+For captures and comparisons, pass `--toolset copy` after `mokt-mcp.js` or set `MOKT_TOOLSET=copy`.
+Only `tabs`, `open`, `outline`, `page`, `shot`, `compare`, `close` and `restart` are available. Use `steps` in `page`
+or `shot` before capture. To restore all tools, restart the MCP server with `--toolset full`.
+The flag takes precedence over the environment variable.
 
 Environment variables: `MOKT_MODE` is `auto` (default: if the port is taken, work with whatever is there;
 if it is free, start Mokt's own Chrome), `bridge` (start the bridge), or `attach` (start nothing);
@@ -47,7 +51,11 @@ if it is free, start Mokt's own Chrome), `bridge` (start the bridge), or `attach
    the file.
 6. The rest of the similar pages: one `run`.
 7. Data from the page: `eval`, or `evaluate` inside `run`, not the stand HTML. Style values: `spec`.
-8. Your own tab: `close` it (the human goes back to the tab that was active).
+8. Your own tab: `close` it (the human goes back to the tab that was active). `close` only closes tabs opened by
+   `open` (or `run` with `keepTab`); the person's tab is refused with `was not opened by the agent`.
+
+In the person's Chrome your tabs sit in a tab group "Mokt", and the tab you are acting in shows a thin blue frame and
+a "Mokt agent is working" label. It is hidden during captures, so it never gets into a PNG or a stand.
 
 **The person's actions (bridge).** In the person's own Chrome they may click, type or close a dialog between your
 calls. When that happens, the next response starts with a line like
@@ -76,7 +84,7 @@ Mokt finds the "live" parts of a page that you cannot see without a mouse, witho
 | Tool | What it adds on its own |
 |---|---|
 | `open` | a summary: how many hotspots and the main ones |
-| `outline` | the full map at the end of the outline |
+| `outline` | counts and examples with `@N`, menus first. Use `full:true` for all hotspots and motion |
 | `page` | the map plus a hover pass showing what appears (tooltips, popups), in `_src-<name>.hotspots.txt` next to the stand |
 | `extract` | hotspots inside the extracted block (in the response and as a comment in the file) |
 
@@ -110,7 +118,7 @@ tooltip stays on screen.
 ## Motion timings, automatically
 
 Duration, delay, easing and keyframes are known to the browser: take them from Mokt, do not guess. Mokt includes
-timings by default (`motion: false` turns it off): `outline` ends with a short summary (up to 3 entries per section),
+timings by default (`motion: false` turns it off): `outline` ends with a short summary (one example per kind, `full:true` for all),
 `extract` returns `motion` for the block (also as a comment in the file), `page` writes the full list to a
 `.motion.txt` file next to the stand. No motion found — no summary and no file.
 
@@ -193,11 +201,17 @@ layers above the page:
   `selectors: true` prints selectors for buttons without unique text;
 - `select`: only that block; `exclude: "chrome"`: without header, nav, aside, footer; or a list of selectors;
 - `max`: line limit (400);
-- what the agent can actually reach: `modal open: <name> · N controls under it are covered` at the top when a dialog
-  blocks the page (a small cookie banner or chat usually does not); `⚠ cut ↓` — the block runs past the window
-  (scroll first); `⚠ clipped by div.x` — a parent cuts it off; `⚠ covered by …` — something lies on top of the control;
-- `visible: true` — only what is on screen now (fully covered controls are left out); `covered: true` — also list the
-  controls hidden under a modal.
+- an open modal limits the tree to the dialog and skips hotspot and motion summaries: the first line stays the page
+  (`page "…" url · window …`), the second is `modal "<name>" is open — showing only it · N controls behind ·
+  background:true for all` (a small cookie banner or chat usually does not count); `background: true` — the whole
+  page; `@N` from before stay valid after the dialog closes if their elements remain;
+- `⚠ cut ↓` — the block runs past the window (scroll first); `⚠ clipped by div.x` — a parent cuts it off;
+  `⚠ covered by …` — something lies on top of the control;
+- `visible: true` — only what is on screen now (fully covered controls are left out); `background: true, covered: true`
+  — also list the controls hidden under a modal;
+- repeated buttons and links carry their card or row: `button "Like" (in: First post) @7`; an icon-only control is
+  named from its icon (`link "trash (icon)"`) or, failing that, from a neighbour: `button (no name, left of "1") @8`.
+  These hints are for reading; click by `@N`, not by the hint text.
 
 ### `page`: the page as one HTML file
 
@@ -251,6 +265,24 @@ border radius, with the page color under it, so there are no see-through gaps be
 block is: `modal.box` in screen CSS px, radii, buttons and fields inside with their frames). `select` is the block;
 `viewport` with `dpr` sets image density.
 
+### Confirming irreversible steps
+
+In `act`, `try` and `run`, Mokt stops before likely destructive clicks, Enter in sensitive forms,
+and explicit form submission (`{submit:"#form"}` or `{submit:true}` for the focused control's form).
+The warning shows the action and target. Earlier steps have already run. Ask the person before
+proceeding. After approval, retry only that step on the same tab. In `act` and `try`,
+`confirm:true` covers the whole call. In `try`, steps run before CSS or JS.
+
+Ordinary links only trigger a warning for deletion, removal, unsubscribing or signing out.
+Links inside forms, links with `role="button"` and `javascript:` URLs keep the full checks.
+Cookie and consent banner buttons skip confirmation unless associated with a form.
+
+In `run`, use `await click("Pay", {confirm:true})` or `await steps([{key:"Enter"}], {confirm:true})`.
+A stop interrupts even `each`, returning the warning in `error` and partial rows, logs and files.
+Use `keepTab:true` up front to keep a tab opened by the script. The check uses labels and form
+attributes, can miss actions and does not inspect arbitrary JavaScript. `MOKT_CONFIRM=off` disables
+the check only in Mokt's own Chrome. The bridge always checks.
+
 ### `act`: steps and what they changed
 
 ```json
@@ -260,16 +292,27 @@ block is: `modal.box` in screen CSS px, radii, buttons and fields inside with th
 The same steps as everywhere (`click`, `hover`, `key`, `type`, `wait`; the target is a selector, `@N` from `outline`
 or `{"text": …}`). After the steps `act` waits for the effect itself: the first DOM change (up to 0.5 s), then until
 it settles; after a click, key or text at least 0.35 s (a delayed panel), never more than 1.5 s. A call usually takes
-0.15–0.6 s, so do not add `{"wait": ms}` steps. The response:
+0.15–0.6 s, so do not add `{"wait": ms}` steps. It waits longer only for a reason: a loading indicator appeared
+(`aria-busy`, `role="progressbar"`, `<progress>`, "Loading…") — up to 6 s, or `⚠ still loading after 3.4 s: …` if it
+hangs; a clicked link whose address changes later (single-page apps) — up to 4 s. The response:
 
 - **changed** — buttons whose state or label changed: `[pressed=false] → [pressed=true]`,
   `«Speed 1x» → «Speed 2x»`, `[active]`; hidden ones do not count;
-- **appeared** — an `outline` of what became visible (up to three pieces), with fresh `@N`: click those
-  next;
+- **appeared** shows up to three blocks with `@N` for the next click (60-line outline limit per block). In `appeared (1 of 10 blocks)`,
+  one of ten new blocks is shown. It can contain many links. An expanded trigger's `aria-controls`
+  selects its new interactive panel. Otherwise blocks with links and buttons come first.
 - **elements gone** — a count; **address** — if it changed.
 
 - **⚠** — warnings: a selector matched several elements (the first visible one was used; total and visible
   counts), a field did not take the text after `type`.
+
+**Covered target.** Before every click `act` checks what lies on top of the target. If a cookie banner, a modal or a
+sticky header covers it, there is no click; the response names the layer and its buttons:
+`⚠ not clicked: @14 is covered by #consent «Cookie consent» · its controls: @21 «Accept all» · @22 «Reject all»`.
+Click one of them first, then repeat. Steps before that click have run; later steps have not. A target under a sticky
+header at the edge is scrolled to the centre first; a layer that disappears within 0.6 s is waited out. Buttons inside
+shadow DOM come without `@N` (click them by text); a banner in an iframe has no buttons to offer. If a click did not
+reach its target, `act` retries once and then says so.
 
 Before the steps `act` waits for the page to finish loading (a `body`, parsing done, up to 10 s). A failure
 mid-navigation reads "the page was loading or changing while act ran": not a site error, call `act` again.
@@ -384,11 +427,11 @@ return 'done'
 The first `open` without `tab` opens a new tab of its own; all later steps run in it, and it is closed at the end
 (`keepTab: true` keeps it; its id is in the response).
 
-API: `open(url, {idle})` · `click("Text" | ".sel" | "@N", {within, role, nth, expect, cdp})` ·
+API: `open(url, {idle})` · `click("Text" | ".sel" | "@N", {within, role, nth, expect, cdp, confirm})` ·
 `expect("text" | {selector, text, contains, timeout})` · `wait(".sel" | ms)` · `idle(ms)` ·
-`steps([...])` · `evaluate(fn, ...args)`: `fn` runs on the page · `outline({select, exclude})` ·
+`steps([...], {confirm})` · `evaluate(fn, ...args)`: `fn` runs on the page · `outline({select, exclude})` ·
 `page(name, {...})` · `shot(name, {...})` · `duo(select, {name, ...})` · `rects({name: selector})` ·
-`spec(selectors)` · `extract(select, {name})` · `hotspots()` · `probe({click, shots})` · `freeze(true | false)`: the extension's freeze (bridge; it does not stop a `setInterval` started before it) ·
+`spec(selectors)` · `compare(options)` · `extract(select, {name})` · `hotspots()` · `probe({click, shots})` · `freeze(true | false)`: the extension's freeze (bridge; it does not stop a `setInterval` started before it) ·
 `viewport({width, height, dpr})`: for the next snapshots · `useTab(id or piece of the address)` · `log(...)` ·
 `sleep(ms)` (up to 30 s) · `each(items, fn)`.
 
@@ -400,7 +443,22 @@ API: `open(url, {idle})` · `click("Text" | ".sel" | "@N", {within, role, nth, e
 - work through the first page step by step: you cannot guess selectors and framing without `outline`;
 - the script has no `require`, `process`, files or network, only the browser.
 
-## Steps
+### `similar`: the same component in the person's code
+
+The person has an element (on a site, in Figma, in a Mokt dump) and a component like it probably exists in their own
+code. `similar` finds it, so you reuse it instead of rebuilding from a screenshot.
+
+- `dir`: the folder the person named; if they named none, your project folder (the one you were opened in). Ask once
+  only when there is no project. The folder is only read.
+- Element: `select` (`@N` from `outline` or a CSS selector) with `tab`, or `dump` (the text of a Mokt dump from the
+  extension or the Figma plugin). `limit`: 5 by default.
+- The response: the fingerprint (`element: tabs · 4 items · active #1 · Roboto Medium 14/24 · #3b6cff / #9aa3b5 ·
+  gap 16`), the texts and translation keys it found, then component definitions: `path:line · score · strong|likely|weak · matches: … · differs: …`,
+  and how to verify. A weak first candidate is preceded by `no confident match — likely not in this project`.
+  Examples and styles support the definition through `used in:` and `+ base:`. On a dev build (React ≤18, Vue, Svelte, Angular) the component's own file comes first with
+  `source: dev build (…)`; a dump whose header has `component: Name · path:line` puts that file first the same way
+  (`source: dump (…)`). `on page: <selector> · <url>` tells where the element lives: `open` + `outline select` it.
+
 
 One object is one action, in order:
 

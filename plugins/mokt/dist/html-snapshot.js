@@ -337,6 +337,7 @@
       if (a < 0 && dd < 0) return null
       return a < 0 || dd < 0 ? { x: a < 0, y: dd < 0 } : null
     }
+    const flipName = (f) => f.x && f.y ? 'scaleX/scaleY −1' : f.x ? 'scaleX −1' : 'scaleY −1'
     function flipSvg(text, f) {
       if (!f) return text
       const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), svg = doc.documentElement
@@ -451,7 +452,7 @@
         const fixed = sizes.reduce((a, v, i) => a + (kinds[i].type === 'FLEX' ? 0 : v), 0)
         const free = content - fixed - gap * (sizes.length - 1), sum = flex.reduce((a, i) => a + kinds[i].value, 0)
         const ok = free > 0 && flex.every((i) => Math.abs(free * kinds[i].value / sum - sizes[i]) <= 1)
-        if (!ok) { warnings.push('“' + name + '”: the browser laid out ' + axis + ' fr differently from Figma (minmax, auto or content) — taken in px'); flex.forEach((i) => { kinds[i] = { type: 'FIXED' } }) }
+        if (!ok) { warnings.push('“' + name + '”: grid ' + axis + ': fr tracks sized by minmax, auto or content — taken in px'); flex.forEach((i) => { kinds[i] = { type: 'FIXED' } }) }
       }
       return kinds.map((k, i) => k.type === 'FLEX' ? r2(k.value) + 'fr' : String(r2(sizes[i])))
     }
@@ -600,7 +601,7 @@
         const full = new URL(asImage, d.baseURI).href
         try { const bytes = IR_FETCH && await IR_FETCH(full); if (bytes) { files[uniq + '.png'] = { bytes }; ok = true } } catch (e) { why = (e && e.message) || String(e) }
         if (!ok && el.tagName === 'IMG' && el.naturalWidth) ok = await imageBytes(el, uniq)
-        if (!ok) warnings.push('“' + m.name + '”: data-figma-image not downloaded — ' + full + ' (' + why + '); grey placeholder in Figma')
+        if (!ok) warnings.push('“' + m.name + '”: image ' + full + ' not downloaded (' + why + ') — image fill without a file')
         m.props.push(['fill', 'IMAGE (scaleMode: FILL)' + (ok ? ' · asset ' + uniq : '')], ['sizing', 'FIXED × FIXED'])
         const rad = px(cs.borderTopLeftRadius); if (rad) m.props.push(['radius', rad])
         if (cs.opacity !== '1') m.props.push(['opacity', Math.round(parseFloat(cs.opacity) * 100) + '%'])
@@ -612,7 +613,7 @@
       const abs = cs.position === 'absolute' || cs.position === 'fixed'
       if (!parentFlex || abs) P('position', '(' + x + ', ' + y + ')')
 
-      if (flipOf(cs) && el.children.length && el.tagName.toLowerCase() !== 'svg') warnings.push('“' + m.name + '”: block is flipped (scaleX/scaleY −1) — it arrives unflipped in Figma; flip the layer by hand or do the flip in SVG')
+      if (flipOf(cs) && el.children.length && el.tagName.toLowerCase() !== 'svg') warnings.push('“' + m.name + '”: block is flipped (' + flipName(flipOf(cs)) + ') — children listed unflipped')
 
       const maskImg = cs.maskImage && cs.maskImage !== 'none' ? cs.maskImage : (cs.webkitMaskImage && cs.webkitMaskImage !== 'none' ? cs.webkitMaskImage : '')
       if (maskImg && !el.hasAttribute('data-figma-image')) {
@@ -630,8 +631,8 @@
           if (cs.opacity !== '1') P('opacity', Math.round(parseFloat(cs.opacity) * 100) + '%')
           return m
         }
-        if (!el.children.length) warnings.push('“' + m.name + '”: icon mask could not be read (' + (mu ? mu.slice(0, 60) : 'not url() but ' + maskImg.slice(0, 40)) + ') — arrives as a square filled with ' + (cssColor(cs.backgroundColor) || 'the background color') + '; use <img src="….svg"> or inline <svg>')
-        else warnings.push('“' + m.name + '”: CSS mask on a block with content — lost in Figma; bake the block into an image (figma-page.py --bake)')
+        if (!el.children.length) warnings.push('“' + m.name + '”: icon mask could not be read (' + (mu ? mu.slice(0, 60) : 'not url() but ' + maskImg.slice(0, 40)) + ') — listed as a square filled with ' + (cssColor(cs.backgroundColor) || 'the background color') + '; the icon is in the CSS mask')
+        else warnings.push('“' + m.name + '”: CSS mask on a block with content — not in the dump, see the stand for the look')
       }
 
       const tag = el.tagName
@@ -676,7 +677,7 @@
         const uniq = pre + (bgUrl ? 'ava' : name) + '-' + (++imgN)
         const ok = await imageBytes(bgUrl ? { src: bgUrl, naturalWidth: 0 } : el, uniq)
         const mode = bgUrl ? (cs.backgroundSize === 'contain' ? 'FIT' : 'FILL') : cs.objectFit === 'contain' ? 'FIT' : cs.objectFit === 'none' ? 'CROP' : 'FILL'
-        if (flipOf(cs)) warnings.push('“' + m.name + '”: image is flipped (scaleX/scaleY −1) — it arrives unflipped in Figma')
+        if (flipOf(cs)) warnings.push('“' + m.name + '”: image is flipped (' + flipName(flipOf(cs)) + ') — listed unflipped')
         P('fill', 'IMAGE (scaleMode: ' + mode + ')' + (ok ? ' · asset ' + uniq : ''))
         if (px(cs.borderRadius)) P('radius', px(cs.borderRadius))
         P('sizing', 'FIXED × FIXED')
@@ -744,7 +745,7 @@
 
       if (flex) {
         const col = cs.flexDirection.startsWith('column')
-        if (cs.flexDirection.endsWith('reverse')) warnings.push('“' + m.name + '”: flex-direction reverse — children are in normal order in Figma')
+        if (cs.flexDirection.endsWith('reverse')) warnings.push('“' + m.name + '”: flex-direction: ' + cs.flexDirection + ' — children listed in source order, shown reversed')
         const parts = [col ? 'VERTICAL' : 'HORIZONTAL']
         let gap = px(col ? cs.rowGap : cs.columnGap)
         {
@@ -752,7 +753,7 @@
           const ms = flow.slice(1).map((c) => px(w.getComputedStyle(c)[col ? 'marginTop' : 'marginLeft']))
           if (ms.length && ms.some((v) => v < 0)) {
             if (ms.every((v) => v === ms[0])) gap = r2(gap + ms[0])
-            else warnings.push('“' + m.name + '”: children have different negative margins — Figma has one gap, taken without them')
+            else warnings.push('“' + m.name + '”: children overlap by different negative margins — gap taken without them')
           }
         }
         if (gap) parts.push('gap ' + gap)
@@ -962,6 +963,9 @@
     }
     render(root, '')
     let count = 0; (function cnt(m) { count++; m.children.forEach(cnt) })(root)
+    const seen = new Map(); for (const x of warnings) seen.set(x, (seen.get(x) || 0) + 1)
+    warnings.length = 0
+    for (const [x, n] of seen) warnings.push(n < 2 ? x : /^“[^”]*”: /.test(x) ? x.replace(/^(“[^”]*”)/, '$1 ×' + n) : x + ' (×' + n + ')')
     const text = '=== MOKT v4 · "' + root.name + '" ===\n'
       + 'resolvedBackground: ' + (bodyBg ? bodyBg.split(' ←')[0] : '#FFFFFF (page default)') + '\n'
       + 'source: html · width ' + w.innerWidth + ' · ' + count + ' nodes\n'

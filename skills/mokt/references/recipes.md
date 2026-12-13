@@ -202,3 +202,28 @@ A task like "here is my prototype, here is the site with a fresh build — click
 4. Where the same thing looks different — `compare` by selectors (if the site and the prototype use their own —
    `{"name": ["site selector", "prototype selector"]}`).
 5. Report: new, missing, mismatches — with links to the PNGs.
+
+## 14. Find the same component in the person's code
+
+When: "I already have this somewhere", "find the same component in my project / kit", "use our component, not a new
+one", "where is this in our code", "match it to our design system" — and whenever the person pastes a Mokt dump or
+points at an element next to a project and says "add this here" / "make this". A dump with the line `Find the closest
+existing component to this one in my project with Mokt similar, …` on top comes from the **Find in code** button of
+the Figma plugin: run this recipe right away, no questions. Never rebuild from a screenshot before this check.
+
+**`Mokt pointer`** (the **Share with AI** button in the extension menu) is a marker, not a task: the task is in the person's
+words around it ("make it smaller", "like the second one"). Each numbered line is one element: kind, texts, size,
+CSS path. With `component: … file:line` — open that file and line. Without it — find the element in your project by
+its texts and path; in doubt, `similar` with `dump` set to the pointer. A `tab` in the first line is the tab id for
+Mokt tools in bridge mode: `outline` or `shot` that tab to see the element, and again to check your change.
+A Figma link with `node-id` — take the node through the Figma MCP, then `similar` in the code.
+
+1. Folder: the one the person named; otherwise your project folder. Ask once only if there is no project.
+2. Element: on an open page — `outline`, then `similar` with `select: "@N"` and `tab`; a pasted dump — `similar` with
+   `dump` (the whole text from `=== MOKT v4` or from `Mokt pointer`).
+3. Read the candidates: `matches` says why, `differs` says what is not the same (`height 48 vs 28`, `no #9aa3b5`,
+   `uppercase`). `used with these texts in …` — this component is already rendered with the same labels.
+4. Verify the best one: open the kit's demo or story (the `verify:` line), then `compare` it with the original
+   element by selectors — a number, not "looks similar".
+5. Reuse: import the component and pass props (labels, active item, variant). Only what `differs` lists goes into
+   props or a small variant. Nothing found — say what was searched and build new, using the tokens the response named.

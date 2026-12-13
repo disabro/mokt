@@ -72,6 +72,7 @@ async function pageLossCheck(o) {
       let v = 1; for (let n = e; n && n.nodeType === 1; n = n.parentElement) v *= +getComputedStyle(n).opacity
       if (v < 0.05) { add(id, s, 'visibility', 'visible', 'opacity ' + Math.round(v * 100) / 100 + ' (with parents)', 'text is transparent in the stand — an appear-on-scroll animation (IntersectionObserver) did not run before the capture, or a parent froze mid-fade'); continue }
     }
+    if (s.canvas && e.getAttribute('data-mokt-canvas') === 'shot') { add(id, s, 'canvas', 'scene', 'snapshot', 'canvas replaced with a snapshot — a still frame from the screen (WebGL without preserveDrawingBuffer)'); continue }
     if (s.canvas) {
       let filled = null
       try {

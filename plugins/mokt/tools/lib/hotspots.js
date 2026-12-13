@@ -1,7 +1,7 @@
 //
 function pageHotspots(o) {
   o = o || {}
-  const MAX = o.max || 25
+  const MAX = o.full ? Infinity : o.max || 25
   const scope = o.within ? document.querySelector(o.within) : document.body
   if (!scope) return { error: 'no "' + o.within + '"' }
   const clean = (s, n) => { s = (s || '').replace(/\s+/g, ' ').trim(); return s.length > (n || 50) ? s.slice(0, (n || 50) - 1) + '…' : s }
@@ -123,12 +123,15 @@ function pageHotspots(o) {
     tips.push(short(e) + ' ' + ref(e) + ' — "' + clean(t, 60) + '"')
   }
 
-  const opens = []
+  const opens = [], menus = []
   for (const e of scope.querySelectorAll('[aria-haspopup]:not([aria-haspopup=false]),[aria-expanded],[aria-controls],details > summary')) {
     if (!vis(e)) continue
     const st = e.getAttribute('aria-expanded'), ctl = e.getAttribute('aria-controls'), hp = e.getAttribute('aria-haspopup')
-    opens.push(short(e) + ' ' + ref(e) + (label(e) ? ' "' + label(e) + '"' : '') + (hp && hp !== 'true' ? ' → ' + hp : ctl ? ' → #' + ctl : ' → expands') + (st ? ' [' + (st === 'true' ? 'open' : 'closed') + ']' : ''))
+    const list = o.compact && (hp === 'menu' || hp === 'true' || e.closest('nav,[role=navigation],[role=menubar]')) ? menus : opens
+    list.push(short(e) + ' ' + ref(e) + (label(e) ? ' "' + label(e) + '"' : '') + (hp && hp !== 'true' ? ' → ' + hp : ctl ? ' → #' + ctl : ' → expands') + (st ? ' [' + (st === 'true' ? 'open' : 'closed') + ']' : ''))
   }
+
+  opens.unshift(...menus)
 
   const PROPS = ['onMouseEnter', 'onPointerEnter', 'onMouseOver', 'onPointerOver']
   const listened = document.documentElement.hasAttribute('data-mg-ev-read')
@@ -177,6 +180,19 @@ function pageHotspots(o) {
   const probe = queue.filter((q) => !seen.has(q.el) && seen.add(q.el)).map((q) => ({ ref: ref(q.el), kind: 'hover', name: q.name }))
     .concat([...scope.querySelectorAll('[aria-haspopup]:not([aria-haspopup=false]),[aria-expanded]')].filter(vis).map((e) => ({ ref: ref(e), kind: 'open', name: short(e) + (label(e) ? ' "' + label(e) + '"' : '') })))
     .concat([...cursorGroups.values()].map((g) => ({ ref: ref(g.els[0]), kind: 'cursor', name: short(g.els[0]) })))
+  if (o.compact) {
+    const lines = []
+    let shown = 0
+    for (const [kind, items, limit] of [['expands', opens, 2], ['hover shows', showing, 1],
+      ['js hover', jsLines, 1], ['cursor', cursors, 1], ['tooltips', tips, 1]]) {
+      for (const item of items.slice(0, limit)) {
+        lines.push('  ' + kind + ': ' + (item.line || item))
+        shown++
+      }
+    }
+    if (total > shown) lines.push('  … ' + (total - shown) + ' more — full:true for all')
+    return { text, summary: lines, total, probe }
+  }
   return { text, total, probe }
 }
 
@@ -195,19 +211,29 @@ function pageProbeMark() {
   window.__mgProbeUrl = location.href
   return window.__mgProbe.size
 }
-function pageProbeDiff() {
+function pageProbeDiff({ act = false } = {}) {
   const vis = (e) => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.01 }
   const before = window.__mgProbe || new Set()
   const now = [...(document.body || document.documentElement).querySelectorAll('*')].filter(vis)
   const fresh = now.filter((e) => !before.has(e))
   const top = fresh.filter((e) => !fresh.some((x) => x !== e && x.contains(e)))
+  let candidates = top
+  if (act && top.length > 1) {
+    const panels = [...document.querySelectorAll('[aria-expanded=true][aria-controls]')]
+      .flatMap(e => e.getAttribute('aria-controls').split(/\s+/).map(id => document.getElementById(id)))
+      .filter(p => p && !before.has(p))
+    const controls = 'a[href],button,input,select,textarea,summary,[role=menuitem],[role=button],[role=link]'
+    const active = top.filter(e => e.matches(controls) || e.querySelector(controls))
+    const linked = active.filter(e => panels.some(p => e.contains(p) || p.contains(e)))
+    candidates = linked.length ? linked : [...new Set([...active, ...top])]
+  }
   for (const x of document.querySelectorAll('[data-mg-appear]')) x.removeAttribute('data-mg-appear')
-  const out = top.slice(0, 8).map((e, i) => {
+  const out = candidates.slice(0, 8).map((e, i) => {
     e.setAttribute('data-mg-appear', i + 1)
     const r = e.getBoundingClientRect(), t = (e.innerText || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()
     return { el: e.tagName.toLowerCase() + ([...e.classList].slice(0, 2).map((c) => '.' + c).join('')), text: t.slice(0, 80), size: Math.round(r.width) + '×' + Math.round(r.height), at: Math.round(r.left + scrollX) + ',' + Math.round(r.top + scrollY), sel: '[data-mg-appear="' + (i + 1) + '"]' }
   })
-  return { appeared: out, more: Math.max(0, top.length - 8), urlChanged: location.href !== window.__mgProbeUrl ? location.href : undefined, gone: [...before].filter((e) => !e.isConnected || !vis(e)).length }
+  return { appeared: out, more: top.length - out.length, urlChanged: location.href !== window.__mgProbeUrl ? location.href : undefined, gone: [...before].filter((e) => !e.isConnected || !vis(e)).length }
 }
 
 function pageProbeDone() { for (const id of ['mg-probe-css', 'mg-probe-rest']) { const x = document.getElementById(id); if (x) x.remove() }; for (const x of document.querySelectorAll('[data-mg-appear]')) x.removeAttribute('data-mg-appear'); return true }

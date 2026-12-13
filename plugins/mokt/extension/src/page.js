@@ -177,7 +177,9 @@ async function moktPage(opts) {
       try {
         const img = document.createElement('img')
         for (const a of c.attributes) img.setAttribute(a.name, a.value)
-        img.setAttribute('src', o.getAttribute('data-mokt-shot') || o.toDataURL('image/png'))
+        const shot = o.getAttribute('data-mokt-shot')
+        img.setAttribute('src', shot || o.toDataURL('image/png'))
+        if (shot) img.setAttribute('data-mokt-canvas', 'shot')
         if (!img.style.width) img.style.width = o.getBoundingClientRect().width + 'px'
         if (!img.style.height) img.style.height = o.getBoundingClientRect().height + 'px'
         c.replaceWith(img)

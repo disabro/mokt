@@ -1,8 +1,8 @@
 function irOutline(o) {
   o = o || {}
   const MAX = o.max || 400, DEPTH = o.depth || 12
-  const root = o.select ? document.querySelector(o.select) : document.body
-  if (!root) return 'no element ' + o.select
+  const selected = o.select ? document.querySelector(o.select) : document.body
+  if (!selected) return 'no element ' + o.select
   const EXCL = o.exclude ? [].concat(o.exclude).map((x) => (x === 'chrome' ? 'header,nav,aside,footer,[role=banner],[role=navigation],[role=contentinfo],[role=complementary]' : x)).join(',') : null
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'LINK', 'META', 'BR', 'WBR'])
   const LAND = { HEADER: 'header', NAV: 'nav', MAIN: 'main', ASIDE: 'aside', FOOTER: 'footer', SECTION: 'section', ARTICLE: 'article', FORM: 'form', DIALOG: 'dialog', UL: 'list', OL: 'list', TABLE: 'table', FIELDSET: 'fieldset' }
@@ -37,19 +37,118 @@ function irOutline(o) {
     return parts.join(' > ')
   }
   const ownText = (e) => clean([...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' '))
-  const iconName = (e) => {
-    const u = e.querySelector && e.querySelector('use'); const h = u && (u.getAttribute('href') || u.getAttribute('xlink:href'))
-    if (h) return h.split('#').pop()
-    const i = e.querySelector && e.querySelector('img[alt], img[src]'); if (i) return i.alt || (i.getAttribute('src') || '').split('/').pop().split('?')[0].replace(/\.\w+$/, '')
-    return goodClass(e) || ''
+  function iconWords(raw) {
+    const parts = raw.split(/[._-]+/).filter(Boolean)
+    while (parts.length) {
+      const end = parts.at(-1)
+      const hash = /^[a-f\d]{6,}$/i.test(end) || (/\d/.test(end) &&
+        (end.length >= 8 || end.length >= 5 && /[A-Z]/.test(end)))
+      if (!hash && !/^(?:color|light|dark|svg|png|webp|avif|gif|jpe?g|\d+x)$/i.test(end)) break
+      parts.pop()
+    }
+    const name = parts.join(' ')
+    return /\p{L}/u.test(name) && !/^(?:fa|ico|icon|css|jsx|sc)$/i.test(name) ? clean(name, 40) : ''
   }
-  const label = (e) => clean(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('placeholder') || e.getAttribute('alt') || '', 50)
+  function iconName(e) {
+    if (o.appeared) {
+      const use = e.querySelector('use')
+      const href = use && (use.getAttribute('href') || use.getAttribute('xlink:href'))
+      if (href) return href.split('#').pop()
+      const img = e.querySelector('img[alt],img[src]')
+      if (img) return img.alt || (img.getAttribute('src') || '').split('/').pop().split('?')[0].replace(/\.\w+$/, '')
+      return goodClass(e)
+    }
+    for (const cls of e.classList) {
+      if (/^(?:is-|has-|js-|css-|sc-|jsx-|_)/.test(cls)) continue
+      const name = iconWords(cls)
+      if (name.length > 2 && !hashy(name)) return name
+    }
+    return ''
+  }
+  function iconHint(e) {
+    const data = e.getAttribute('data-icon') || e.querySelector('[data-icon]')?.getAttribute('data-icon')
+    if (data) return clean(data, 40)
+    const use = e.querySelector('use')
+    const href = use && (use.getAttribute('href') || use.getAttribute('xlink:href'))
+    if (href?.includes('#')) return iconWords(href.split('#').pop())
+    for (const node of [e, ...e.querySelectorAll('[class]')]) {
+      for (const cls of node.classList) {
+        const m = /^(?:fa|icon|ico)-([\w.-]+)$/.exec(cls)
+        if (m && !/^(?:solid|regular|brands|fw|lg|sm|spin|\d+x)$/.test(m[1])) return iconWords(m[1])
+      }
+    }
+    const img = e.querySelector('img[alt],img[src]')
+    return img ? clean(img.alt, 40) || iconWords((img.getAttribute('src') || '').split(/[?#]/)[0].split('/').pop()) : ''
+  }
+
+  function neighbor(e) {
+    const r = rect(e)
+    for (const dir of ['nextSibling', 'previousSibling']) {
+      let n = e[dir]
+      while (n && (n.nodeType === 8 || n.nodeType === 3 && !n.textContent.trim())) n = n[dir]
+      if (!n || n.nodeType === 1 && !visible(n)) continue
+      const t = clean(n.nodeType === 3 ? n.textContent : n.innerText)
+      if (!t || t.length > 24) continue
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      const b = range.getBoundingClientRect()
+      const side = r.bottom <= b.top ? 'above' : r.top >= b.bottom ? 'below' : r.left < b.left ? 'left of' : 'right of'
+      return '(no name, ' + side + ' ' + q(t) + ')'
+    }
+    return ''
+  }
+
+  const item = 'article,li,tr,[role=article],[role=listitem],[role=row],.card,.row'
+  function context(e) {
+    const card = e.parentElement?.closest(item)
+    let fallback = ''
+    for (let p = e.parentElement; p && root.contains(p) && !p.matches('body,main,nav,ul,ol,table,footer'); p = p.parentElement) {
+      const headings = p.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')
+      if (!card && (headings.length > 1 || p.querySelector(item))) break
+      if (headings.length > 1 && p.querySelector('section,article')) break
+      let title = ''
+      for (const h of headings) {
+        if (e.contains(h) || h.closest(item) !== card || !visible(h) || h.closest('button') || (EXCL && h.closest(EXCL))) continue
+        const before = h.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING
+        if (!before && title) break
+        title = clean(h.innerText, 40)
+        if (!before) break
+      }
+      if (title) return title
+      if (!fallback) {
+        const blocks = 'label,caption,figcaption,td,th,dt,[role=cell],[role=rowheader],div,span'
+        for (const block of p.querySelectorAll(blocks)) {
+          if (block.contains(e) || e.contains(block) || block.closest(item) !== card ||
+              block.closest('p,dd,pre,code,button,a[href],[role=button],[role=link]') ||
+              block.querySelector('p,dd,pre,button,a[href],input,select,textarea,[role=button],[role=link]') ||
+              (EXCL && block.closest(EXCL)) || !visible(block)) continue
+          if (block.matches('span') && cs(block).display === 'inline') continue
+          const t = clean(block.innerText)
+          if (!t || t.length > 40) continue
+          fallback = t
+          break
+        }
+      }
+      if (p === card || !card && (fallback || p.matches('section,p,pre,code'))) break
+    }
+    return fallback
+  }
+
+  const captions = new Map()
+  function label(e) {
+    if (!captions.has(e)) {
+      const text = e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') ||
+        e.getAttribute('placeholder') || e.getAttribute('alt')
+      captions.set(e, clean(text, 50))
+    }
+    return captions.get(e)
+  }
   let next = 0
   for (const x of document.querySelectorAll('[data-mg]')) next = Math.max(next, +x.getAttribute('data-mg') || 0)
   const ref = (e) => { if (!e.hasAttribute('data-mg')) e.setAttribute('data-mg', ++next); return ' @' + e.getAttribute('data-mg') }
   const textCount = new Map()
-  const interactive = (e) => e.matches('a[href], button, [role=button], [role=tab], [role=menuitem], [role=option], [role=link], [role=checkbox], [role=switch], summary, input, select, textarea, [onclick], [tabindex="0"]')
-  if (o.selectors) for (const e of root.querySelectorAll('a[href], button, [role=button], [role=tab], [role=menuitem], summary')) { const t = label(e); if (t) textCount.set(t, (textCount.get(t) || 0) + 1) }
+  const controls = 'a[href], button, [role=button], [role=tab], [role=menuitem], [role=option], [role=link], [role=checkbox], [role=switch], summary, input, select, textarea, [onclick], [tabindex="0"]'
+  const interactive = (e) => e.matches(controls)
 
   function states(e) {
     const s = []
@@ -72,9 +171,9 @@ function irOutline(o) {
     const role = e.getAttribute('role')
     if (/^H[1-6]$/.test(tag)) return tag.toLowerCase() + ' ' + q(clean(e.innerText, 80))
     if (tag === 'A' && e.hasAttribute('href') || role === 'link') {
-      const t = label(e) || iconName(e)
+      const t = label(e)
       let href = e.getAttribute('href') || ''; try { const u = new URL(href, location.href); href = u.origin === location.origin ? u.pathname + u.search + u.hash : u.host + u.pathname } catch (_e) {}
-      return 'link ' + q(t) + (href && href !== '#' ? ' ' + clean(href, 50) : '') + states(e) + relation(e) + ref(e)
+      return 'link ' + caption(e, 'link', t) + (href && href !== '#' ? ' ' + clean(href, 50) : '') + states(e) + relation(e) + ref(e)
     }
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
       const type = tag === 'INPUT' ? (e.type || 'text') : tag.toLowerCase()
@@ -82,11 +181,15 @@ function irOutline(o) {
       const val = type === 'password' ? '' : clean(tag === 'SELECT' ? (e.selectedOptions[0] || {}).text || '' : e.value, 30)
       return 'field:' + type + ' ' + q(lab) + (val ? ' = ' + q(val) : '') + states(e) + ref(e)
     }
+    if (modalOnly && (e === modal || e.matches('[tabindex="0"],[onclick]') && e.querySelector(controls))) {
+      const text = ownText(e)
+      return text ? 'text ' + q(text) : null
+    }
     if (interactive(e)) {
       const t = label(e)
       const kind = role === 'tab' ? 'tab' : role === 'menuitem' ? 'menuitem' : role === 'option' ? 'option' : role === 'checkbox' || role === 'switch' ? 'toggle' : tag === 'SUMMARY' ? 'summary' : 'button'
       const byText = t && textCount.get(t) === 1
-      return kind + ' ' + (t ? q(t) : '(icon ' + (iconName(e) || '?') + ')') + states(e) + relation(e) + ref(e) + (byText || !o.selectors ? '' : ' ' + sel(e))
+      return kind + ' ' + caption(e, kind, t) + states(e) + relation(e) + ref(e) + (byText || !o.selectors ? '' : ' ' + sel(e))
     }
     if (tag === 'IMG' || tag === 'svg' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'PICTURE') {
       const r = rect(e)
@@ -153,7 +256,7 @@ function irOutline(o) {
     const big = (e) => { const a = view(e); return (a.r - a.l) * (a.b - a.t) >= W * H / 2 }
     for (const e of candidates) {
       if (!visible(e) || !view(e).on) continue
-      if (e.getAttribute('aria-modal') === 'true' || big(e)) return e
+      if (e.matches('dialog[open],[aria-modal=true]') || big(e)) return e
       for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (cs(p).position === 'fixed' && big(p)) return e
     }
     for (const [x, y] of [[.5, .5], [.25, .25], [.75, .75], [.75, .25], [.25, .75]]) {
@@ -165,6 +268,10 @@ function irOutline(o) {
     }
   }
   const modal = topLayer(), under = new Set(), hits = new Map()
+  const modalOnly = modal && !o.background && !o.appeared
+  const root = modalOnly && !modal.contains(selected) ? modal : selected
+  const unfold = modalOnly ? controls : o.appeared ? 'a[href],button,[role=menuitem],[role=link]' : null
+  if (o.selectors) for (const e of root.querySelectorAll('a[href], button, [role=button], [role=tab], [role=menuitem], summary')) { const t = label(e); if (t) textCount.set(t, (textCount.get(t) || 0) + 1) }
   function cover(e) {
     if (hits.has(e)) return hits.get(e)
     const a = view(e)
@@ -233,7 +340,40 @@ function irOutline(o) {
     }
     return true
   }
-  const format = (e, s) => annotate(e, s, / @\d+/.test(s))
+  const repeated = new Set()
+  if (!o.appeared) {
+    const first = new Map()
+    for (const e of root.querySelectorAll('a[href],button,[role=button],[role=link],[onclick],[tabindex="0"]')) {
+      if (e.matches('input,textarea,select,summary,[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch]') ||
+          (EXCL && e.closest(EXCL)) || !keep(e)) continue
+      const kind = e.matches('a[href],[role=link]') ? 'link' : 'button'
+      const t = label(e) || iconHint(e)
+      if (!t) continue
+      const key = kind + ' ' + t
+      if (first.has(key)) {
+        repeated.add(first.get(key))
+        repeated.add(e)
+      } else first.set(key, e)
+    }
+  }
+  function caption(e, kind, t) {
+    if (t) return q(t)
+    if (!o.appeared && (kind === 'button' || kind === 'link')) {
+      const hint = iconHint(e)
+      if (hint) return q(hint + ' (icon)')
+      const near = neighbor(e)
+      if (near) return near
+    }
+    const name = iconName(e)
+    return kind === 'link' && (name || o.appeared) ? q(name) : '(icon ' + (name || '?') + ')'
+  }
+  function format(e, s) {
+    if (repeated.has(e)) {
+      const title = context(e)
+      if (title) s = s.replace(/^(button|link) "[^"]*"/, part => part + ' (in: ' + title + ')')
+    }
+    return annotate(e, s, / @\d+/.test(s))
+  }
   const shape = (e) => e.tagName + '.' + goodClass(e) + '(' + [...e.children].slice(0, 6).map((c) => c.tagName + '.' + goodClass(c)).join(',') + ')'
   const out = []; let cut = false
   const push = (d, s) => { if (out.length >= MAX) { cut = true; return false } out.push('  '.repeat(d) + s); return true }
@@ -251,7 +391,7 @@ function irOutline(o) {
     const nd = l ? d + 1 : d
     if (l && !push(d, l)) return
     if (d > DEPTH) return
-    if (l && /^((link|button|tab|menuitem|option|toggle|summary|h[1-6]|img|text) |field:)/.test(l)) return
+    if (l && !(modalOnly && e.querySelector(controls)) && /^((link|button|tab|menuitem|option|toggle|summary|h[1-6]|img|text) |field:)/.test(l)) return
     const kids = [...e.children].filter(keep)
     for (let i = 0; i < kids.length; i++) {
       let j = i + 1; const sh = shape(kids[i])
@@ -265,10 +405,10 @@ function irOutline(o) {
       }
       const simple = run.map((k) => { const x = describe(k); return x && !k.children.length || (x && /^(link|button|tab|menuitem|option|toggle) /.test(x)) ? x : null })
       if (run.length >= 2 && simple.every(Boolean) && (!o.visible || run.every((k) => view(k).on))) {
-        const count = simple.join(' · ').length > 600 && !o.covered ? 8 : simple.length
+        const count = simple.join(' · ').length > 600 && !o.covered && !modalOnly ? 8 : simple.length
         const joined = simple.slice(0, count).map((x, n) => format(run[n], x)).join(' · ')
         if (!push(nd, joined + (count < simple.length ? ' · … ' + (simple.length - count) + ' more' : ''))) return
-      } else if (run.length >= 3 && !o.visible) {
+      } else if (run.length >= 3 && !o.visible && !(unfold && run.some(k => k.querySelector(unfold)))) {
         walk(kids[i], nd, inLayer)
         const texts = run.slice(1).map((k) => clean(k.innerText, 24)).filter(Boolean)
         if (!push(nd, '… ×' + (run.length - 1) + ' more like this' + (goodClass(kids[i]) ? ' .' + goodClass(kids[i]) : '') + (texts.length ? ': ' + texts.slice(0, 6).map(q).join(', ') + (texts.length > 6 ? ', …' : '') : ''))) return
@@ -296,10 +436,17 @@ function irOutline(o) {
       if (out.length - before > 60) out.splice(before + 60, out.length - before - 60, '    …')
     }
   }
-  if (modal) {
+  if (modal && (!o.appeared || root.contains(modal))) {
     const title = modal.getAttribute('aria-label') || document.getElementById(modal.getAttribute('aria-labelledby') || '')?.innerText
-      || modal.querySelector('h1,h2,h3,[role="heading"]')?.innerText || short(modal)
-    out.splice(1, 0, 'modal open: ' + clean(title, 50) + ' · ' + under.size + ' controls under it are covered')
+      || modal.querySelector('h1,h2,h3,[role="heading"]')?.innerText
+      || (modalOnly && modal.querySelector('input[type=search]')?.getAttribute('aria-label')) || short(modal)
+    if (modalOnly) {
+      let behind = 0
+      for (const e of document.body.querySelectorAll(controls)) {
+        if (!modal.contains(e) && !e.contains(modal) && visible(e)) behind++
+      }
+      out.splice(1, 0, 'modal ' + q(clean(title, 50)) + ' is open — showing only it · ' + behind + ' controls behind · background:true for all')
+    } else out.splice(1, 0, 'modal open: ' + clean(title, 50) + ' · ' + under.size + ' controls under it are covered')
   }
   if (cut) out.push('… cut at ' + MAX + ' lines — narrow select or raise max')
   return out.join('\n')

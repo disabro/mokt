@@ -13,6 +13,21 @@ parentSize: 8334×5032, position: (100, 2961)
 ---
 ```
 
+A dump copied from a web page (the browser extension's **Copy code**) says `source: html` and, right after it, where the element came from:
+
+```
+source: html · width 1440 · 24 nodes
+page: http://localhost:8816/match/123 · "Match 123"
+element: main > div.chat > div.message:nth-of-type(3) > div.mc-chips
+component: Chips · src/components/Chips.jsx:12
+```
+
+- `page:` — the page address without the query string and `#…`, then the tab title (up to 60 characters).
+- `element:` — a short CSS path that finds exactly this element on that page (`document.querySelectorAll(path).length === 1`).
+- `component:` — only for development builds that keep the source on DOM nodes (React ≤18 `_debugSource`, React 19 name only, Vue `__file`, Svelte `__svelte_meta`): component name, file from the project root, line if known. Missing data — no line.
+
+When the page is the user's own dev server, open the file from `component:` first; otherwise search the project for the classes in `element:`. These lines do not affect building in Figma.
+
 The hierarchy is drawn by indentation only, with no tree lines and no legend inside the dump.
 
 ## Hierarchy by indentation

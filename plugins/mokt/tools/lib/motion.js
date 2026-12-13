@@ -1,7 +1,7 @@
 //
 function pageMotion(o) {
   o = o || {}
-  const MAX = o.max || 40
+  const MAX = o.full ? Infinity : o.max || 40
   const scope = o.within ? document.querySelector(o.within) : document.documentElement
   if (!scope) return { error: 'no "' + o.within + '"' }
   const hashy = (c) => /^(sc-|css-|jsx-)|[0-9a-f]{5,}|^_/i.test(c) || /^(?=.*[a-z])(?=.*[A-Z])[a-zA-Z]{5,7}$/.test(c)
@@ -142,16 +142,29 @@ function pageMotion(o) {
     }
   }
 
-  const fmt = (gs, lim) => gs.slice(0, lim).map((g) => '  ' + g.head + ' · ' + who(g.els) + (g.tail ? ' · ' + g.tail : ''))
+  const format = g => g.head + ' · ' + who(g.els) + (g.tail ? ' · ' + g.tail : '')
   const R = groups(running), D = groups(declared).sort((a, b) => b.els.length - a.els.length), S = groups(gsapLines)
-  const lim = o.head || MAX
   const lines = []
   const sum = 'motion: ' + R.length + ' running' + (R.length !== running.length ? ' (' + running.length + ' animations)' : '') + ', ' + D.length + ' declared' + (D.length !== declared.length ? ' (on ' + declared.length + ' elements)' : '')
     + (S.length ? ', ' + S.length + ' gsap tweens' : '') + (reduced ? ' · prefers-reduced-motion rules: ' + reduced : ' · no prefers-reduced-motion rules') + (unreadable ? ' · ' + unreadable + ' sheets unreadable (@keyframes from them missing)' : '')
   lines.push(sum)
-  if (R.length) { lines.push('running now (duration easing [delay] [repeats] · target · keyframes):'); lines.push(...fmt(R, lim)); if (R.length > lim) lines.push('  … ' + (R.length - lim) + ' more') }
-  if (D.length) { lines.push('declared — starts on hover / state change (most used first):'); lines.push(...fmt(D, lim)); if (D.length > lim) lines.push('  … ' + (D.length - lim) + ' more') }
-  if (S.length) { lines.push('gsap tweens:'); lines.push(...fmt(S, lim)); if (S.length > lim) lines.push('  … ' + (S.length - lim) + ' more') }
+  let more = 0
+  for (const [kind, list, title] of [
+    ['running', R, 'running now (duration easing [delay] [repeats] · target · keyframes):'],
+    ['declared', D, 'declared — starts on hover / state change (most used first):'],
+    ['gsap', S, 'gsap tweens:'],
+  ]) {
+    if (!list.length) continue
+    if (o.compact) {
+      lines.push('  ' + kind + ': ' + format(list[0]))
+      more += list.length - 1
+    } else {
+      lines.push(title)
+      for (const g of list.slice(0, MAX)) lines.push('  ' + format(g))
+      if (list.length > MAX) lines.push('  … ' + (list.length - MAX) + ' more')
+    }
+  }
+  if (more) lines.push('  … ' + more + ' more — full:true for all')
   return { text: lines.join('\n'), running: R.length, declared: D.length, gsap: S.length, total: R.length + D.length + S.length }
 }
 

@@ -21,7 +21,9 @@ people). Nothing else is downloaded: Mokt's own Chrome is the installed Chrome w
 ## 1. Node.js
 
 `node --version` below 22 or missing → ask the person to install the LTS from https://nodejs.org
-(or `brew install node` on macOS, `winget install OpenJS.NodeJS.LTS` on Windows), then continue.
+(or `brew install node` on macOS, `winget install OpenJS.NodeJS.LTS` on Windows, `nvm install 22` with nvm), then continue.
+Mokt itself says so in every reply: "Mokt needs Node.js 22 or newer — this is …". If the system Node cannot change,
+the MCP config can name the full path to Node 22+ instead of `node`.
 
 ## 2. The MCP server
 
@@ -40,7 +42,10 @@ The `mokt` tools are missing:
 Call `tabs`. By default Mokt starts its own Chrome window: say so, and that the person can sign in to the
 sites they need **in that window** once — sign-ins are kept between runs. "Chrome not found" → Chrome is not
 installed or is in an unusual place: ask the person to install Google Chrome or give its path in the `CHROME`
-environment variable of the MCP server.
+environment variable of the MCP server. **WSL** (the agent runs inside WSL, Chrome only in Windows): Windows Chrome
+does not work from WSL — install Chrome inside Linux, `npx @puppeteer/browsers install chrome@stable --path ~/.cache/puppeteer`
+(Mokt finds it there; add `--install-deps` with sudo if libraries are missing, `MOKT_HEADLESS=1` without a screen),
+or run the agent in Windows. "ir-capture did not start: …" — the reason after the colon is what to fix.
 
 ## 4. Show what Mokt can do
 

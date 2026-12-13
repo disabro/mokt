@@ -22,6 +22,8 @@
 const fs = require('fs'), path = require('path'), os = require('os'), { spawn } = require('child_process')
 const crypto = require('crypto')
 const ROOT = path.join(__dirname, '..')
+const ENV = require('./lib/env.js')
+if (ENV.nodeProblem()) { console.error('ir-capture: ' + ENV.nodeProblem()); process.exit(1) }
 
 const argv = process.argv.slice(2)
 const flag = (k) => { const i = argv.indexOf(k); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v }
@@ -70,8 +72,11 @@ function findChrome() {
   const win = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'))
   const c = [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', path.join(os.homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
     '/Applications/Chromium.app/Contents/MacOS/Chromium', ...win,
-    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'].filter(Boolean)
-  const f = c.find((p) => fs.existsSync(p)); if (!f) throw new Error('Chrome not found — install Google Chrome or set its path in the CHROME environment variable'); return f
+    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium',
+    ...ENV.puppeteerChrome()].filter(Boolean)
+  const inWsl = ENV.wsl()
+  if (inWsl && ENV.windowsChrome(process.env.CHROME)) throw new Error('CHROME=' + process.env.CHROME + ' is a Windows Chrome. ' + ENV.WSL_CHROME)
+  const f = c.find((p) => fs.existsSync(p) && !(inWsl && ENV.windowsChrome(p))); if (!f) throw new Error(ENV.chromeMissing(inWsl)); return f
 }
 function sweepOrphans(profileDir) {
   if (process.platform === 'win32') return 0
@@ -100,10 +105,15 @@ async function launch(visible) {
   args.push('--window-size=' + (ww || 1440) + ',' + (wh || 900))
   if (!visible) args.push('--headless=new', '--hide-scrollbars')
   args.push('about:blank')
-  const proc = spawn(findChrome(), args, { stdio: 'ignore' })
+  const proc = spawn(findChrome(), args, { stdio: ['ignore', 'ignore', 'pipe'] })
+  let err = ''; proc.stderr.on('data', (d) => { err = (err + d).slice(-4000) })
   let exited = false; proc.on('exit', () => { exited = true })
   for (let i = 0; i < 150 && !fs.existsSync(portFile) && !exited; i++) await sleep(100)
-  if (!fs.existsSync(portFile)) throw new Error(exited ? 'Chrome closed right away — is profile ' + dir + ' already open in another Chrome? Close that window' : 'Chrome did not respond in 15 s')
+  if (!fs.existsSync(portFile)) {
+    const why = (err.match(/error while loading shared libraries[^\n]*|Missing X server[^\n]*|cannot open display[^\n]*/i) || [])[0]
+    if (why) throw new Error('Chrome closed right away: ' + why.trim() + (/X server|display/i.test(why) ? ' — no screen here: set MOKT_HEADLESS=1' : ' — install the libraries Chrome needs (Debian/Ubuntu: sudo npx @puppeteer/browsers install chrome@stable --path ~/.cache/puppeteer --install-deps)'))
+    throw new Error(exited ? 'Chrome closed right away — is profile ' + dir + ' already open in another Chrome? Close that window' : 'Chrome did not respond in 15 s')
+  }
   const port = fs.readFileSync(portFile, 'utf8').split('\n')[0]
   return { proc, dir, temp: !PROFILE, port, alive: () => !exited }
 }
@@ -318,14 +328,61 @@ async function pageViaCdp(cdp, body) {
   await settle(cdp)
   if (cdp.metrics) await setMetrics(cdp, cdp.metrics)
   const hide = steps.filter((s) => s.hide).flatMap((s) => [].concat(s.hide))
-  const page = await pageCall(cdp, 'moktPage(' + JSON.stringify({ hide }) + ')')
-  return moktAssemble(page, async (url) => {
+  const shots = await canvasShots(cdp).catch(() => 0)
+  let page
+  try { page = await pageCall(cdp, 'moktPage(' + JSON.stringify({ hide }) + ')') }
+  finally { if (shots) await evaluate(cdp, 'document.querySelectorAll("[data-mokt-shot]").forEach((e) => e.removeAttribute("data-mokt-shot"))').catch(() => {}) }
+  const got = await moktAssemble(page, async (url) => {
     const { cookies } = await cdp.send('Network.getCookies', { urls: [url] })
-    const r = await fetch(url, { headers: cookies.length ? { cookie: cookies.map((c) => c.name + '=' + c.value).join('; ') } : {}, signal: AbortSignal.timeout(30000) })
-      .catch((e) => { throw new Error(e.name === 'TimeoutError' ? 'no response in 30 s' : e.message) })
+    let r
+    try { r = await fetch(url, { headers: cookies.length ? { cookie: cookies.map((c) => c.name + '=' + c.value).join('; ') } : {}, signal: AbortSignal.timeout(30000) }) }
+    catch (e) {
+      const why = ENV.fetchReason(e)
+      if (why === 'no response in 30 s') throw new Error(why)
+      try { return await browserFetch(cdp, url) } catch (e2) { throw new Error(why + (e2.message ? ' (browser: ' + e2.message + ')' : '')) }
+    }
     if (!r.ok) throw new Error('HTTP ' + r.status)
     return { type: r.headers.get('content-type') || '', b64: Buffer.from(await r.arrayBuffer()).toString('base64') }
   }, { version: VERSION, steps, evals: cdp.evals, assets: body.assets, assetsDir: body.assetsDir })
+  if (got.report.failed.some((f) => ENV.certProblem(f.reason))) got.report.warnings = (got.report.warnings || []).concat(['files failed on the certificate: ' + ENV.CERT_HINT])
+  return got
+}
+async function browserFetch(cdp, url) {
+  const { frameTree } = await cdp.send('Page.getFrameTree')
+  const { resource: res } = await cdp.send('Network.loadNetworkResource', { frameId: frameTree.frame.id, url, options: { disableCache: false, includeCredentials: true } }, 30000)
+  if (!res.success) throw new Error(res.netErrorName || (res.httpStatusCode ? 'HTTP ' + res.httpStatusCode : 'failed'))
+  if (res.httpStatusCode && res.httpStatusCode >= 400) { if (res.stream) await cdp.send('IO.close', { handle: res.stream }).catch(() => {}); throw new Error('HTTP ' + res.httpStatusCode) }
+  const parts = []
+  for (let i = 0; i < 10000; i++) {
+    const r = await cdp.send('IO.read', { handle: res.stream, size: 1 << 20 }, 30000)
+    parts.push(r.base64Encoded ? Buffer.from(r.data, 'base64') : Buffer.from(r.data, 'utf8'))
+    if (r.eof) break
+  }
+  await cdp.send('IO.close', { handle: res.stream }).catch(() => {})
+  const h = res.headers || {}, type = h['content-type'] || h['Content-Type'] || Object.entries(h).find(([k]) => k.toLowerCase() === 'content-type')?.[1] || ''
+  return { type, b64: Buffer.concat(parts).toString('base64') }
+}
+async function canvasShots(cdp) {
+  const list = await evaluate(cdp, `(() => {
+    const out = []
+    document.querySelectorAll('canvas').forEach((c, i) => {
+      const r = c.getBoundingClientRect()
+      if (r.width < 40 || r.height < 40 || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) return
+      let blank = true
+      try { const b = document.createElement('canvas'); b.width = c.width; b.height = c.height; blank = c.toDataURL() === b.toDataURL() } catch (_e) { return }
+      if (!blank) return
+      c.setAttribute('data-mokt-ci', i)
+      out.push({ i, x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height })
+    })
+    return out
+  })()`)
+  if (!list || !list.length) return 0
+  for (const c of list.slice(0, 10)) {
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, clip: { x: c.x, y: c.y, width: c.w, height: c.h, scale: 1 } })
+    await evaluate(cdp, 'document.querySelector(\'[data-mokt-ci="' + c.i + '"]\').setAttribute("data-mokt-shot", "data:image/png;base64,' + shot.data + '")')
+  }
+  await evaluate(cdp, 'document.querySelectorAll("[data-mokt-ci]").forEach((e) => e.removeAttribute("data-mokt-ci"))')
+  return list.length
 }
 const DEFAULT_OUT = path.join(os.homedir(), 'Downloads', 'mokt')
 const tilde = (p) => p.replace(/^~(?=\/|$)/, os.homedir())

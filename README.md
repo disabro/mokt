@@ -1,8 +1,9 @@
 # Mokt
 
-**Mokt** captures live websites and moves layouts between the web and Figma. "Mokt this site" — and you get:
+**Mokt** is for designers and front-end developers who work with AI agents. It captures live websites, finds the same components in your own code and moves layouts between the web and Figma. "Mokt this site" — and you get:
 
 - the whole page as one HTML file — a stand you can refine and show to developers;
+- the component you already have — point at an element and Mokt finds the closest one in your code, so the agent reuses it instead of writing a new one;
 - PNGs of a page, a block, or a modal apart from its background — at the width and density you need;
 - open menus, tooltips and hover states — Mokt freezes them so they stay open while you capture;
 - a map of how the page is built: buttons, disclosures, what appears on hover;

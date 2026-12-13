@@ -43,6 +43,22 @@ function pageSpec(o) {
   return out
 }
 
+function pageCanvasMark(o) {
+  const seen = (x) => { const q = x.getBoundingClientRect(); return Math.max(0, Math.min(q.right, innerWidth) - Math.max(q.left, 0)) * Math.max(0, Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) }
+  const all = [...document.querySelectorAll(o.select)]
+  const root = all.length > 1 ? all.reduce((p, q) => (seen(q) > seen(p) ? q : p)) : all[0]
+  if (!root) return []
+  const out = []
+  const list = [...(root.tagName === 'CANVAS' ? [root] : []), ...root.querySelectorAll('canvas')]
+  list.forEach((c, i) => {
+    const r = c.getBoundingClientRect()
+    if (r.width < 40 || r.height < 40) return
+    try { const b = document.createElement('canvas'); b.width = c.width; b.height = c.height; if (c.toDataURL() !== b.toDataURL()) return } catch (_e) { return }
+    c.setAttribute('data-mg-cv', 's' + i); out.push('s' + i)
+  })
+  return out.slice(0, 10)
+}
+
 function pageExtract(o) {
   const seen = (x) => { const q = x.getBoundingClientRect(); return Math.max(0, Math.min(q.right, innerWidth) - Math.max(q.left, 0)) * Math.max(0, Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) }
   const all = [...document.querySelectorAll(o.select)]
@@ -104,9 +120,25 @@ function pageExtract(o) {
   const par = root.parentElement || root, pcs = getComputedStyle(par)
   const inh = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'text-rendering', '-webkit-font-smoothing'].map((p) => p + ': ' + pcs.getPropertyValue(p)).filter((x) => !/:\s*$/.test(x))
   const r = root.getBoundingClientRect()
+  const cv = new Map()
+  subtree.filter((e) => e.tagName === 'CANVAS').forEach((c, i) => {
+    let k = c.getAttribute('data-mg-cv'), src = k && o.canvases && o.canvases[k]
+    try { if (!src) src = c.toDataURL('image/png') } catch (_e) { return }
+    if (!k) { k = 'x' + i; c.setAttribute('data-mg-cv', k) }
+    const q = c.getBoundingClientRect()
+    cv.set(k, { src, w: +q.width.toFixed(1), h: +q.height.toFixed(1), shot: !!(o.canvases && o.canvases[k]) })
+  })
   let html = root.getHTML ? root.getHTML({ shadowRoots: shadows }) : root.innerHTML
   const shell = root.cloneNode(false).outerHTML
   html = /<\/[\w-]+>$/.test(shell) ? shell.replace(/(<\/[\w-]+>)$/, html + '$1') : shell
+  for (const e of subtree) if (e.tagName === 'CANVAS') e.removeAttribute('data-mg-cv')
+  html = html.replace(/<canvas\b([^>]*?)\sdata-mg-cv="(\w+)"([^>]*)>[\s\S]*?<\/canvas>/g, (m, a, k, b) => {
+    const c = cv.get(k); if (!c) return '<canvas' + a + b + '></canvas>'
+    let at = (a + b).replace(/\s(width|height)="[^"]*"/g, '')
+    const size = 'width: ' + c.w + 'px; height: ' + c.h + 'px'
+    at = /\sstyle="/.test(at) ? at.replace(/\sstyle="([^"]*)"/, (x, v) => ' style="' + (/(^|;)\s*width\s*:/.test(v) ? v : size + '; ' + v) + '"') : at + ' style="' + size + '"'
+    return '<img' + at + ' src="' + c.src + '" alt="">'
+  })
   html = html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/\s(data-mg(?:-pick|-shot-hide|-appear)?|data-mokt-[\w-]+)(="[^"]*")?/g, '')
     .replace(/\s(src|href|poster)="([^"]+)"/g, (m, a, u) => { if (/^(data:|#|javascript:|mailto:)/.test(u)) return m; try { return ' ' + a + '="' + new URL(u, docBase).href + '"' } catch (_e) { return m } })
     .replace(/\ssrcset="([^"]+)"/g, (m, v) => ' srcset="' + v.split(',').map((x) => { const [u, d] = x.trim().split(/\s+/); try { return new URL(u, docBase).href + (d ? ' ' + d : '') } catch (_e) { return x } }).join(', ') + '"')
@@ -120,7 +152,7 @@ function pageExtract(o) {
   }
   const attrs = (e) => [...e.attributes].filter((at) => /^(class|id|lang|dir|data-[\w-]+)$/.test(at.name) && !/^data-(mg|mokt)/.test(at.name)).map((at) => at.name + '="' + at.value.replace(/"/g, '&quot;') + '"').join(' ')
   const wrap = '.mg-extract {\n  width: ' + +pw.toFixed(1) + 'px;\n  ' + inh.concat(vars).join(';\n  ') + ';\n}'
-  return { html, css: [ff.join('\n'), kf.join('\n'), wrap, css].filter(Boolean).join('\n\n'), htmlAttrs: attrs(document.documentElement), bodyAttrs: attrs(document.body), stats: { ancestors: chain, rules: kept.length, keyframes: kf.length, fonts: ff.length, vars: vars.length, shadowRoots: shadows.length, elements: subtree.length, skippedSheets: skipped.filter(Boolean) }, url: location.href, size: +r.width.toFixed(1) + '×' + +r.height.toFixed(1) }
+  return { html, css: [ff.join('\n'), kf.join('\n'), wrap, css].filter(Boolean).join('\n\n'), htmlAttrs: attrs(document.documentElement), bodyAttrs: attrs(document.body), stats: { ancestors: chain, rules: kept.length, keyframes: kf.length, fonts: ff.length, vars: vars.length, shadowRoots: shadows.length, elements: subtree.length, canvases: cv.size || undefined, canvasShots: [...cv.values()].filter((c) => c.shot).length || undefined, skippedSheets: skipped.filter(Boolean) }, url: location.href, size: +r.width.toFixed(1) + '×' + +r.height.toFixed(1) }
 }
 
-module.exports = { pageSpec, pageExtract }
+module.exports = { pageSpec, pageExtract, pageCanvasMark }
