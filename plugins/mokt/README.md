@@ -23,7 +23,7 @@ The plugin adds two things to Claude:
 
 - **Node.js 22 or newer** — runs the MCP server (no npm packages, nothing else is downloaded).
 - **Google Chrome** — installed as usual. macOS, Windows and Linux.
-- Coming soon: a Chrome extension and a Figma plugin. Mokt for Claude works without them.
+- Optional: the [Mokt Chrome extension](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh), so Claude can work in your own Chrome. A Figma plugin is coming soon. Mokt for Claude works without them.
 
 Works in Claude Code and in Cowork running on your computer. In the claude.ai web chat only the skill loads:
 the MCP server needs your computer.
