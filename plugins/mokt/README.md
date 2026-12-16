@@ -1,5 +1,7 @@
 # Mokt for Claude
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-disabro-mokt-d9482b68/badge.svg)](https://www.tensorblock.co/mcp/servers/github-disabro-mokt-d9482b68)
+
 Mokt lets Claude capture live websites the way a designer needs them: the whole page as one HTML file you can
 refine (a "stand"), PNGs of a page, a block or a modal at the width and density you choose, open menus and
 hover states frozen in place, and a map of how the page is built. It also reads and writes Mokt layout dumps,

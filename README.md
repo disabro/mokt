@@ -1,5 +1,7 @@
 # Mokt
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-disabro-mokt-d9482b68/badge.svg)](https://www.tensorblock.co/mcp/servers/github-disabro-mokt-d9482b68)
+
 **Mokt** is for designers and front-end developers who work with AI agents. It captures live websites, finds the same components in your own code and moves layouts between the web and Figma. "Mokt this site" — and you get:
 
 - the whole page as one HTML file — a stand you can refine and show to developers;
