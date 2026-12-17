@@ -1,14 +1,31 @@
 # Mokt
 
-**Mokt** is for designers and front-end developers who work with AI agents. It captures live websites, finds the same components in your own code and moves layouts between the web and Figma. "Mokt this site" — and you get:
+**See it. Mokt it.** Mokt is a design tool for people who build interfaces with AI agents. Agents already click
+and take screenshots; what they lack is a designer's eye. Mokt gives them one: the real design of a page, the
+components you already have, and an honest answer to "is it done?".
 
-- the whole page as one HTML file — a stand you can refine and show to developers;
-- the component you already have — point at an element and Mokt finds the closest one in your code, so the agent reuses it instead of writing a new one;
-- PNGs of a page, a block, or a modal apart from its background — at the width and density you need;
-- open menus, tooltips and hover states — Mokt freezes them so they stay open while you capture;
-- a map of how the page is built: buttons, disclosures, what appears on hover;
-- a check of the stand against the site: what was lost in the capture and why;
-- Figma and back — through a text dump of the layout.
+**Your AI says it's done. Mokt shows what's still wrong.** The discrepancy map compares your build with the
+original or the live site and names the worst places first — up to five, numbered on a screenshot, in plain words:
+"the Buy button is missing", "the title font is 22 px, should be 28 px". Mark a difference as intended and the agent
+leaves it alone next time. No list of selectors needed: Mokt works out which element is which. Moved a block from
+your stand into your project's code? Ask "check the move": Mokt lists the places to look, each with a number, and
+puts the stand and your component side by side.
+
+**Your project already has this component. Why is your agent building it again?** Point at an element and Mokt
+finds the closest component in your code — the file, what matches, what differs, the colour tokens and variants
+it already has — so the agent reuses it instead of writing a near-copy. In our test on three open-source design
+systems the right component was in the top three for 26 of 26 elements.
+
+**Make twenty design changes. Rebuild your app once.** Take a block out as one HTML file, polish it with your agent
+without waiting for rebuilds, then your agent brings every change back into the project in one go. Mokt notices when small
+edits start eating your time and suggests it.
+
+And everything around it:
+
+- a block or a whole page with its real styles, fonts, images, hovers, menus and pop-ups — not a screenshot to guess from;
+- PNGs of a page, a block or a modal apart from its background, at the width you need;
+- a map of how a page is built and what appears on hover, cheap enough for the agent to read first;
+- a warning when the page you are about to copy is already your own project.
 
 Mokt runs on your computer, with no servers of its own: captures stay with you.
 
@@ -16,7 +33,7 @@ Mokt runs on your computer, with no servers of its own: captures stay with you.
 
 | You want to | Get |
 |---|---|
-| Let an AI agent (Claude Code, Cowork, Codex) capture sites for you | [Mokt for Claude](plugins/mokt) |
+| Give your AI agent (Claude Code, Cowork, Codex, Gemini, Antigravity) a designer's eye | [Mokt for Claude](plugins/mokt) |
 | Capture sites by hand in Chrome, or let the agent work in your own Chrome | [Mokt for Chrome](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh) |
 | Move layouts between Figma and the web | Mokt for Figma — coming soon |
 
@@ -47,8 +64,9 @@ official MCP Registry. It runs locally over stdio, so any MCP client can use it,
 { "mcpServers": { "mokt": { "command": "npx", "args": ["-y", "mokt-mcp"] } } }
 ```
 
-Tools: `tabs`, `open`, `outline`, `page`, `shot`, `duo`, `spec`, `compare`, `extract`, `probe`, `hotspots`, `act`,
-`eval`, `freeze`, `try`, `run`, `scan`, `restart`, `close`. The server code is
+20 tools, in the order a design task uses them — get it: `extract`, `page`, `outline`; reuse yours: `similar`;
+check it: `compare` (the discrepancy map), `spec`, `shot`, `duo`; dig into states: `probe`, `hotspots`, `freeze`,
+`try`, `scan`, `run`; and the basics: `act`, `eval`, `open`, `tabs`, `close`, `restart`. The server code is
 [plugins/mokt/tools/mokt-mcp.js](plugins/mokt/tools/mokt-mcp.js).
 
 ## Responsible use

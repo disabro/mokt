@@ -38,6 +38,19 @@ const SCAN = bool('--scan')
 const BRIDGE_MODE = bool('--bridge')
 const KEY_FILE = path.join(os.homedir(), '.mokt', 'bridge-key')
 let KEY = '', KEY_NEW = false
+if (bool('--new-key')) {
+  const key = crypto.randomBytes(16).toString('hex')
+  fs.mkdirSync(path.dirname(KEY_FILE), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(KEY_FILE, key + '\n', { mode: 0o600 })
+  const tries = process.platform === 'darwin' ? [['pbcopy', []]] : process.platform === 'win32' ? [['clip', []]]
+    : [['wl-copy', []], ['xclip', ['-selection', 'clipboard']], ['xsel', ['--clipboard', '--input']]]
+  let copied = false
+  if (process.env.MOKT_CLIPBOARD !== 'off') for (const [cmd, args] of tries) { try { require('child_process').execFileSync(cmd, args, { input: key, stdio: ['pipe', 'ignore', 'ignore'] }); copied = true; break } catch (_e) {  } }
+  console.log('new bridge key saved to ' + KEY_FILE + (copied ? ' and copied to the clipboard (not shown).' : ' (could not copy it: open that file to copy the key).'))
+  console.log('the old key no longer works: a running bridge switches within 2 s.')
+  console.log('paste the new key into Mokt: right-click the Mokt icon → Options → paste → Save.')
+  process.exit(0)
+}
 if (BRIDGE_MODE) {
   try { KEY = fs.readFileSync(KEY_FILE, 'utf8').trim() } catch (_e) {  }
   if (!KEY) {
@@ -46,6 +59,7 @@ if (BRIDGE_MODE) {
     fs.writeFileSync(KEY_FILE, KEY + '\n', { mode: 0o600 })
   }
 }
+const httpToken = require('./lib/http-token.js')
 const hmac = (text) => crypto.createHmac('sha256', KEY).update(text).digest('hex')
 const SERVE = bool('--serve') || BRIDGE_MODE
 const HEADLESS = bool('--headless')
@@ -768,11 +782,17 @@ async function serve() {
     const hostOk = new RegExp('^(127\\.0\\.0\\.1|localhost):' + PORT + '$').test(h.host || '')
     return hostOk && !h.origin && !h['sec-fetch-site']
   }
+  const TOKEN = httpToken.ensure()
   const queued = (route, body) => { const p = busy.then(() => handle(route, body)); busy = p.catch(() => {}); return p }
   const server = http.createServer((req, res) => {
     const route = req.url.split('?')[0]
     if (route !== '/info') touch()
     if (!trusted(req)) { res.writeHead(403); res.end('{"error":"request from a browser page rejected"}\n'); return }
+    const ch = req.headers[httpToken.CHALLENGE]
+    if (route === '/info' && !req.headers[httpToken.HEADER] && typeof ch === 'string' && /^[0-9a-f]{16,128}$/.test(ch)) {
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ proof: httpToken.proof(TOKEN, ch) }) + '\n'); return
+    }
+    if (!httpToken.ok(req.headers[httpToken.HEADER], TOKEN)) { res.writeHead(401); res.end('{"error":"no Mokt token: send header X-Mokt-Token with the contents of ~/.mokt/http-token. Mokt MCP does it itself — if you see this from Mokt MCP, restart the MCP server (an older one is still running)"}\n'); return }
     if (req.method !== 'POST' && route !== '/tabs') { res.writeHead(405); res.end('{"error":"commands are POST (curl -d …), except /tabs"}\n'); return }
     let raw = ''
     req.on('data', (c) => { raw += c })
@@ -813,6 +833,13 @@ async function serve() {
       if (m.id && waiting.has(m.id)) { const w = waiting.get(m.id); waiting.delete(m.id); m.ok ? w.res(m.result) : w.rej(new Error(m.error)) }
     }, () => { if (ext === conn) { ext = null; say('Mokt disconnected') } })
   })
+  if (BRIDGE_MODE) fs.watchFile(KEY_FILE, { interval: 1000 }, () => {
+    let k = ''; try { k = fs.readFileSync(KEY_FILE, 'utf8').trim() } catch (_e) { return }
+    if (!k || k === KEY) return
+    KEY = k
+    say('bridge key changed — the old key no longer works; paste the new one into the Mokt options')
+    if (ext) { const c = ext; ext = null; c.close(); say('Mokt disconnected — it had the old key') }
+  })
   server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? 'port ' + PORT + ' is busy — is ir-capture already running? curl localhost:' + PORT + '/tabs' : e.message); if (chrome) chrome.proc.kill(); process.exit(1) })
   server.listen(PORT, '127.0.0.1', () => {
     if (BRIDGE_MODE) {
@@ -821,7 +848,7 @@ async function serve() {
       say('bridge key: ' + KEY + (KEY_NEW ? '  ← new: paste it once into the Mokt options (right-click the icon → Options)' : '  (same as in the Mokt options)'))
     } else {
       say('ir-capture is waiting for commands on http://127.0.0.1:' + PORT + ' · profile ' + chrome.dir + ' · captures go to ' + path.resolve(OUT))
-      say('browse sites in the open Chrome window; to stop — Ctrl+C or curl -X POST localhost:' + PORT + '/stop')
+      say('browse sites in the open Chrome window; to stop — Ctrl+C or curl -X POST -H "X-Mokt-Token: $(cat ~/.mokt/http-token)" localhost:' + PORT + '/stop')
     }
     if (BATCH) (async () => {
       if (BRIDGE_MODE) {
@@ -876,10 +903,13 @@ async function runBatch(call) {
   return report
 }
 async function batchViaRunning() {
-  try { await fetch('http://127.0.0.1:' + PORT + '/tabs', { signal: AbortSignal.timeout(3000) }) } catch (_e) { return false }
+  const who = await httpToken.verify('http://127.0.0.1:' + PORT)
+  if (who === 'down') return false
+  if (who === 'old') throw new Error('an older ir-capture is running on ' + PORT + ' — stop it (Ctrl+C in its window, or restart your AI app) and run again')
+  if (who === 'foreign') throw new Error('port ' + PORT + ' is taken by another program (not Mokt) — close it or use --port')
   console.log('ir-capture is already running on ' + PORT + ' — running the batch through it')
   await runBatch(async (route, body) => {
-    const r = await fetch('http://127.0.0.1:' + PORT + route, { method: 'POST', body: JSON.stringify(body) })
+    const r = await fetch('http://127.0.0.1:' + PORT + route, { method: 'POST', headers: httpToken.headers(), body: JSON.stringify(body), redirect: 'error' })
     const j = await r.json()
     if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status)
     return j

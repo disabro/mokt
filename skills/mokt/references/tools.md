@@ -357,13 +357,38 @@ runs the same `spec` on both; the response is a score and the differences: `head
 Numbers in px use a `tolerance` (0.5). For the box only the size is compared (the block sits
 in different places); `positions: true` compares coordinates too. The match count `n` is not compared. If the classes
 on the site and in the stand differ, give selectors for each side: `{"title": [".info", ".hlf-titlerow"]}`.
-`shot: {select: …}` also takes a PNG of both for a visual check.
+`shot: {select: …}` also takes a PNG of both for a visual check. The measurement and the shot use one window size:
+pass `viewport` once (a different `shot.viewport` is an error).
 
 The first line is a score and a verdict: `score 97/100 · match — 1 style`. Verdicts: `match` (95+), `close` (80+),
 `partial` (50+), `different` — `match` allows small differences, so read the lines. The worst differences come first
 (a missing block before a slight color difference); the
 short answer shows 20 lines, `… N more (full: true — all)`. `pixels: true` with `shot` adds a map where differing
 pixels are red; very long full-page shots are compared from the top, and the answer says how much.
+Values here go site → stand. A selector found on neither page is `unchecked` (`· 1 unchecked` in the first line), not a
+match.
+
+**`map: true`** — the discrepancy map: up to 5 worst places, numbered, values **stand → site**, a PNG of the stand
+with numbered frames; numbers stay between calls for the same pair of pages and width. Repeated elements (`.card`)
+are compared one by one (`×3 of 5`, `#3 of 5`); also order (`order swapped`, `rows swapped`), own shifts
+(`moved right 6px against the rest`), clipping and covering. `accept: [N]` keeps the shown property as intended,
+`accept: ["grid"]` — all of that element, `"none"` clears. Recipe 9.
+Without `selectors` the map pairs elements itself (role, name, card or row, image) — first line `auto: 24 paired ·
+1 only on the site · unchecked 2 (…)`; `select` narrows it to an area (`".modal"` or `[site, stand]`). Unchecked
+means no sure pair: compare those with selectors, do not call the page done.
+
+**`transfer: true` — a block moved from a stand into code.** `compare {"a":{"url":"http://localhost:3000"},"b":{"url":"http://localhost:3001"},"transfer":true,"select":"section"}`
+(`a` — the stand, `b` — the page with the component; `select` may be `[reference, component]`; add `viewport` for another width). Classes and asset URLs mean nothing
+after a move, so pairs come from the place in the block: exact text, image order, the one time value. The answer is a
+short list of places to look, each with a measurement — past the window edge by N px, `5 lines instead of 4`, time
+format `hh:mm:ss (reference mm:ss)`, an image that looks different by its pixels (a `data:` image and a file with the
+same picture are the same), `::before` background or mask gone and «the CSS declares url(…) but it computes to none»,
+a heading or button font — plus `pairs: …-pairs.png`, each place side by side at one scale. They are places, not
+verdicts: look at the pair image, decide, fix, compare again. `unchecked` — no sure pair (two equal buttons): the pair image may not show them — take a `shot` of each side
+(`select` on that element) and look yourself. Tabs it opened by `url` are closed. One viewport per call.
+
+**`snippet: "<file>.mokt.html"`** — what changed in a returned snippet against the original (only on the computer that
+made it). With `tab` — the transfer check on the project page: per state `matches`, `N left`, `N conflict`. Recipe 15.
 
 ### `extract`: a block from the site into a stand, one to one
 
@@ -381,8 +406,21 @@ pixels are red; very long full-page shots are compared from the top, and the ans
   site), values inherited from ancestors (font, color, line height) and CSS variable values;
 - out of several matches, the visible block is taken.
 
+**Reading the block without its weight — `view: "lean"`.** Returns the block's HTML and CSS like `inline: true`,
+but big inline SVG (`data-lean="V1"`), `data:` images (`data:image/png,…I1`) and long URLs (`…/hero.avif?…`, `srcset`
+as "4 variants 320w–2560w") come as short refs; `refs` lists them: size, viewBox, paint (`currentColor`, colors,
+gradient), shapes, KB, `×N` for repeats. Classes, CSS rules, ARIA and the page text stay as they are. It is an
+overview to read, not HTML to paste: the files on disk are full — to recolor or animate an icon, open the file and take
+`svg #N` (counts every `<svg>` in it). With `inline: true` or `snippet: true` — an error: pick one.
+
 To check the transfer, `compare` the site with the `extract` file: it should say "match". Stylesheets from other
 domains that cannot be read (CORS) are listed in `skippedSheets`.
+
+**`snippet: true`** — one self-contained file `<name>.mokt.html` instead of HTML + CSS: fonts and images inside (what
+could not be embedded is listed in `notEmbedded`), no site scripts, a state switcher; the original stays on this
+computer for `compare snippet`. `states: [{"name":"Open","steps":[…]}, {"name":"Hover","hover":".buy"}]` — `steps`
+states are `<template>` copies, `hover` / `focus` / `active` are forced in the file. `credit: false` — no Mokt line.
+Recipe 15.
 
 ### `try`: try our CSS on the live site
 
@@ -401,8 +439,8 @@ is reconnected in `/mcp`.
 
 `mode: "bridge"` — the person wants you to work in their own Chrome (their sign-ins): the bridge starts in place
 of Mokt's Chrome. `mode: "own"` — back. If the extension is not connected yet, the server itself puts the key on the
-person's clipboard (the value never appears in the response): tell them to right-click the Mokt icon → "Options" → paste
-the key. Never read, search for or paste the key yourself. If the wanted mode is already running but the bridge on the port is older than the
+person's clipboard (the value never appears in the response), and the response starts with `say`: tell the person exactly
+that, as a separate last paragraph of your reply ([setup.md](setup.md), section 5). Never read, search for or paste the key yourself. If the wanted mode is already running but the bridge on the port is older than the
 version on disk, the same call restarts it too: one `restart` is enough.
 
 ### `run`: a script over many pages
@@ -454,10 +492,13 @@ code. `similar` finds it, so you reuse it instead of rebuilding from a screensho
   extension or the Figma plugin). `limit`: 5 by default.
 - The response: the fingerprint (`element: tabs · 4 items · active #1 · Roboto Medium 14/24 · #3b6cff / #9aa3b5 ·
   gap 16`), the texts and translation keys it found, then component definitions: `path:line · score · strong|likely|weak · matches: … · differs: …`,
-  and how to verify. A weak first candidate is preceded by `no confident match — likely not in this project`.
+  and how to verify. A weak first candidate is preceded by `weak evidence — verify #1–3 before building a new component`: it means little evidence, not "absent" — check the candidates.
   Examples and styles support the definition through `used in:` and `+ base:`. On a dev build (React ≤18, Vue, Svelte, Angular) the component's own file comes first with
   `source: dev build (…)`; a dump whose header has `component: Name · path:line` puts that file first the same way
   (`source: dump (…)`). `on page: <selector> · <url>` tells where the element lives: `open` + `outline select` it.
+  `tokens: #228be6 = --mantine-color-blue-6` — the project's name for the element's colour (`≈` — nearest, within 12 per
+  channel): write the token, not the hex. `variants of #1: variant default|ghost · size sm|lg` — pick one of these before
+  adding a new variant.
 
 
 One object is one action, in order:
@@ -484,6 +525,8 @@ One object is one action, in order:
 
 - To understand a page, use `outline` with `select` or `exclude: "chrome"`, not the stand HTML.
 - To compare styles, use `spec` / `compare` in one call, not an `eval` per property.
+- To read a block's HTML and CSS, use `extract` with `view: "lean"`, not `inline: true`: icons, embedded images and
+  long URLs come as refs — on marketing pages the answer is about half as long.
 - For repeated pages, use `run`: one call instead of dozens.
 - For data, use `eval` that returns the finished answer (`.length`, `textContent`), not the whole DOM.
 - MCP responses are already compact: no empty fields, 404s as one list (`failedAll`), reconnaissance as lines.

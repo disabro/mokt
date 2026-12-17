@@ -1,22 +1,28 @@
 # Mokt for Claude
 
-Mokt lets Claude capture live websites the way a designer needs them: the whole page as one HTML file you can
-refine (a "stand"), PNGs of a page, a block or a modal at the width and density you choose, open menus and
-hover states frozen in place, and a map of how the page is built. It also reads and writes Mokt layout dumps,
-so layouts can move between the web and Figma.
+Mokt gives Claude a designer's eye for the interfaces you build together:
+
+- **the discrepancy map** — "is it done?" answered honestly: the worst differences between your build and the
+  original first, numbered on a screenshot, in plain words; differences you mark as intended stay accepted;
+- **your own components first** — point at an element and Mokt finds the closest component in your code, with
+  its colour tokens and variants, so Claude reuses it instead of writing a near-copy;
+- **snippets** — take a block out as one HTML file, polish it without rebuilding your app, your agent brings the changes back
+  in one go;
+- **the real design of a live page** — a block or the whole page with its styles, fonts, images, hovers, menus and
+  pop-ups, plus PNGs at the width you need.
 
 The plugin adds two things to Claude:
 
-- **the `mokt` skill** — how to capture sites, read page structure, compare a stand with the live site, and
-  work with Figma dumps; it also walks you through first-time setup;
-- **the `mokt` MCP server** — the tools Claude uses: `tabs`, `open`, `outline`, `page`, `shot`, `duo`, `act`,
-  `probe`, `freeze`, `spec`, `compare`, `extract`, `try`, `eval`, `run`, `hotspots`, `scan`, `restart`, `close`.
+- **the `mokt` skill** — when to reach for each of these and how; it also walks you through first-time setup;
+- **the `mokt` MCP server** — 20 tools: `extract`, `page`, `outline`, `similar`, `compare`, `spec`, `shot`, `duo`,
+  `probe`, `hotspots`, `freeze`, `try`, `scan`, `run`, `act`, `eval`, `open`, `tabs`, `close`, `restart`.
 
 ## Try it
 
-- "Mokt this site: https://example.com — a stand of the home page and a PNG of the hero at 1440 px."
-- "Open the pricing page, hover the plan cards one by one and give me a PNG of each hover state."
-- "Grab the sign-in modal apart from the page behind it, and tell me what was lost in the capture."
+- "Compare my local build with the design at https://example.com and show me what's still wrong."
+- "Find this card in my project and reuse it instead of writing a new one."
+- "Take the pricing block out as a snippet — I want to tweak spacing without rebuilding."
+- "Copy the sign-up form from our old site with all its states."
 - "Set up Mokt" — Claude checks what is installed and helps with the rest.
 
 ## Requirements

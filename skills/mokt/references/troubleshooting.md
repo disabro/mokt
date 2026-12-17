@@ -10,20 +10,20 @@ Code is read once at startup — separately by each of the three parts:
 |---|---|---|
 | MCP | no new tools or parameters (`shot`, `run`, `viewport`); `⚠ the Mokt MCP server was updated on disk` | `/mcp` → reconnect `mokt` (or start a new chat) |
 | `ir-capture` | `⚠ ir-capture on port … runs version …`; old `page` behavior (image paths) | the `restart` tool — restarts with the same parameters; or restart it by hand |
-| Extension | `⚠ the extension in Chrome is …, disk has …`; the old menu | `restart` (the bridge reloads it itself); if that fails — `chrome://extensions` → Mokt → the reload arrow, then reload open pages |
+| Extension | `⚠ the extension in Chrome is …, disk has …`; the old menu | `restart` (the bridge reloads it itself); installed from the Chrome Web Store — Chrome updates it by itself, carry on |
 
 `tabs` shows the versions of all three (`mcp`, `ircapture`, `extension`).
 
 ## Bridge
 
-- **`the bridge is running, but the Mokt extension is not connected`** —
-  the key is missing or wrong: call `restart` with `mode: "bridge"` — it puts the key on the person's clipboard; the person
-  right-clicks the extension icon → "Options" and pastes it. The key is in `~/.mokt/bridge-key` (`ir-capture --bridge`
-  prints it). The extension reconnects every 30 s.
-- **`port 8799 is busy — is ir-capture already running?`** — a bridge or Mokt's own
-  Chrome is already running: `curl -s localhost:8799/tabs`; MCP with `MOKT_MODE=auto` works through it.
+- **`the bridge is running, but the Mokt extension is not connected`** — ask what their Mokt settings page shows
+  (right-click the Mokt icon → Options): the **Mokt MCP** switch at the bottom is off → they turn it on (no new key
+  needed); the key is deleted or was never saved → `restart` with `mode: "bridge"` puts it on their clipboard, they
+  paste it ([setup.md](setup.md), section 5); Chrome is closed → the bridge waits. No Mokt icon at all → the
+  [Chrome Web Store](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh). The extension
+  reconnects every 30 s.
 - **A red "Errors" button with WebSocket 8799 in `chrome://extensions`** — the key is set, but the bridge is not
-  running. It does no harm; clear the key and the extension stops knocking.
+  running. It does no harm; the **Mokt MCP** switch on the settings page (off) stops the extension knocking.
 - **`the active tab is not a website`** — the person has a `chrome://` page or an empty tab in front:
   open the site or pass `tab`.
 

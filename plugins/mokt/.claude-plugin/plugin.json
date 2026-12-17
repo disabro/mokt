@@ -1,8 +1,8 @@
 {
   "name": "mokt",
   "displayName": "Mokt",
-  "version": "1.1.0",
-  "description": "Capture live sites as HTML stands and PNGs, work out how they are built, and move layouts to and from Figma: the mokt MCP server and the mokt skill.",
+  "version": "1.1.1",
+  "description": "A design tool for building interfaces with AI agents — the discrepancy map, your own components first, snippets without rebuilds, the real design of live pages: the mokt MCP server and the mokt skill.",
   "author": {
     "name": "Denis Zhelonkin",
     "url": "https://github.com/disabro"
@@ -13,11 +13,12 @@
   "icon": ".claude-plugin/icon.png",
   "keywords": [
     "mokt",
-    "figma",
+    "design",
+    "design-review",
+    "components",
+    "ui",
     "chrome",
-    "screenshots",
-    "html-snapshot",
-    "design"
+    "screenshots"
   ],
   "mcpServers": {
     "mokt": {
