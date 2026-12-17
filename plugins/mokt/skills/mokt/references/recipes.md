@@ -112,6 +112,7 @@ Buttons, states, modals, requests — without a stand.
 for example, a guest gets a promo above the table and a truncated table, a logged-in user gets their own row first.
 
 With login — the bridge (the person's Chrome with all their logins) or Mokt's own Chrome where the person logged in once.
+How to offer it in plain words when a sign-in screen appears — [setup.md](setup.md), section 6.
 A site behind Cloudflare Access or with a code from email — the person logs in themselves; the agent does not enter codes.
 
 ## 7. The site blocks automated Chrome
@@ -140,9 +141,16 @@ The usual loop: go to the live site and compare it with the stand.
      "selectors": { "window": ".modal", "title": ".modal h2", "button": ".modal .btn-primary", "empty": ".empty-state" } }
    ```
    The response contains only the differences: `button.radius: 8px → 6px`, `title.font: 700 20px/28px Inter → 600 20px/28px Inter`.
-   `identical` — done.
+   `identical` — done. `· N unchecked` / `unchecked: …` — those selectors exist on neither page (a typo, a closed
+   block): not a match; fix the selector or open the state, then compare again.
 3. The site and the stand use different classes — give a pair of selectors: `{"title": [".info", ".hlf-titlerow"]}`.
 4. To check by eye — `shot: {"select": ".modal"}` in the same call: a PNG of both.
+5. Many differences — `map: true`: ranked hints, numbered (values stand → site), a PNG with frames. The person says
+   "#2 is on purpose" — call again with `accept: [2]`: it keeps that shown property with its exact values for this pair
+   of pages and width, also in later sessions; the element's other differences stay under the same number with
+   `· 1 accepted`. `changed` means the reported difference changed. `off map` is unconfirmed. Never "fix" a line under `accepted by the designer, leave as is`. `unchecked:` — not compared.
+6. No selectors at hand — `map: true` alone: Mokt pairs the elements itself; `select` for one area. Pairs it was not
+   sure about are listed as `unchecked` — check those with selectors.
 
 ## 10. Move a block from the site into a stand one-to-one
 
@@ -197,7 +205,8 @@ A task like "here is my prototype, here is the site with a fresh build — click
 1. `open` the build — the response already lists points of interest: what expands on hover, where there is a pointer cursor without
    a button, tooltips, disclosures.
 2. `probe` with `click: true, shots: true` — Mokt hovers and clicks safe disclosures by itself, records what
-   appeared, with a PNG of each state.
+   appeared, with a PNG when something appeared. `walk over 0 points` means nothing was covered, not "no
+   functionality": check the known buttons with `act` and `outline`.
 3. The same on the prototype (`open` → `probe`). The difference between the two maps is new or missing functionality.
 4. Where the same thing looks different — `compare` by selectors (if the site and the prototype use their own —
    `{"name": ["site selector", "prototype selector"]}`).
@@ -223,7 +232,33 @@ A Figma link with `node-id` — take the node through the Figma MCP, then `simil
    `dump` (the whole text from `=== MOKT v4` or from `Mokt pointer`).
 3. Read the candidates: `matches` says why, `differs` says what is not the same (`height 48 vs 28`, `no #9aa3b5`,
    `uppercase`). `used with these texts in …` — this component is already rendered with the same labels.
-4. Verify the best one: open the kit's demo or story (the `verify:` line), then `compare` it with the original
-   element by selectors — a number, not "looks similar".
+4. Treat `next:` as a candidate. Check its import and usage, render its state and compare with the original.
+   With weak evidence, check all three candidates if needed. `nothing
+   similar` — say what was searched (folder, files) and try a wider folder once.
 5. Reuse: import the component and pass props (labels, active item, variant). Only what `differs` lists goes into
    props or a small variant. Nothing found — say what was searched and build new, using the tokens the response named.
+
+## 15. Snippet: hand off a block or polish it outside the project
+
+When: "send this block to the designer / developer", "give me this modal as a file"; and when edits in the person's
+project go slowly — the same window opened again and again for small visual changes (a rebuild, a style cache, a
+long path of clicks). Then offer once: "I can take this view out as one HTML file, we polish it without rebuilds and
+bring it back in one go." Mokt also notices it: a reply line `note: … Offer once` — make the offer then, once.
+Not for a single change, and not when the component already has a fast place to edit
+(Storybook, a hot-reloading route) — edit there. Behaviour (input, focus, requests) stays in the app.
+
+1. `extract` with `snippet: true`, `select`, `name` — one file `<name>.mokt.html`, no network. Add `states` only for
+   the states you will change: `states: [{"name":"Open","steps":[{"click":"@7"}]}, {"name":"Hover","hover":".buy"}]`.
+   If the reply has `notEmbedded`, those resources are not inside the file.
+2. Edit the file, or hand it over. Styles and the component come first; other states are `<template>` copies after
+   the component; fonts and images are at the end — leave them.
+3. Your own edit: move the changes into the project's styles and markup (not the snippet's HTML) and look at the
+   result in the app. That is the whole loop.
+
+Only when you need them:
+- The file came back from someone else: `compare` with `snippet: "<returned file>"` — what changed, per state
+  (`all states · #1 div.promo · pad 24px → 32px`). Only on the computer that made the snippet.
+- Several edits across states, or someone else changed the project meanwhile: open the project page and `compare`
+  with `snippet` and `tab`. `left ·` — still to move; `conflict ·` — the page changed it after the snippet (`· file: X`
+  — the file too, differently): keep the page value or ask, never overwrite it. Done when every state says `matches`.
+- The component is not where you expected: `similar`.

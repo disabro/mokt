@@ -11,8 +11,38 @@ const { pageLossTag, pageLossCheck } = require('./lib/losses.js')
 const { pageUseMark, pageUseDone } = require('./lib/svg-ids.js')
 const { pageScrollSave, pageScrollBack } = require('./lib/scroll.js')
 const { pageMotion } = require('./lib/motion.js')
+const scrollStyles = require('./lib/scroll-styles.js'), lean = require('./lib/lean.js')
+const httpToken = require('./lib/http-token.js')
+try { httpToken.ensure() } catch (_e) {  }
+const catalog = require('./lib/tool-catalog.js'), { ANNOTATIONS, CONFIRM, STEPS_FULL, STEPS, TAB, URL_P, OUT_P, GUEST, REVEAL, MOTION, VIEWPORT } = catalog
+const snippet = require('./lib/snippet.js')
+const compareMap = require('./lib/compare-map.js')
+const transfer = require('./lib/transfer.js')
 const { COVERED, MISSED, pageCoverCheck, pageCoverReached } = require('./lib/cover.js')
 const similarLib = require('./lib/similar.js')
+const { alreadyYours, beforeCopy } = require('./lib/already-yours.js')
+const slowEdits = require('./lib/slow-edits.js').create()
+const { fixArgs } = require('./lib/aliases.js')
+const SLOW_TOOLS = new Set(['open', 'act', 'run', 'shot', 'spec', 'compare', 'outline'])
+async function slowNote(name, a, ctx) {
+  if (!SLOW_TOOLS.has(name) || a.snippet) return ''
+  const side = name === 'compare' ? a.b || {} : a
+  let url = side.url
+  const tab = side.tab != null ? side.tab : ctx.opened
+  if (!url && tab != null) url = await cap(a).call('/eval', { tab, js: 'location.href' }).catch(() => '')
+  if (!url) return ''
+  slowEdits.note(name, String(url), name === 'compare' ? {} : a)
+  if (name === 'open' || name === 'act' || name === 'run') return ''
+  const mine = await alreadyYours(String(url)).catch(() => '')
+  return slowEdits.offer(String(url), /this page is your project|\(your project: /.test(mine))
+}
+async function copyNote(C, a, r) {
+  try {
+    const url = a.url || (r && (r.url || (r.results && r.results[0] && r.results[0].url))) || (a.tab != null && await C.call('/eval', { tab: a.tab, js: 'location.href' }))
+    const line = url ? await beforeCopy(String(url)) : ''
+    return line || ''
+  } catch (_e) { return '' }
+}
 const { pageInjection, injectionLine, stringsOf } = require('./lib/injection.js')
 const onPage = (fn, arg) => '(' + fn.toString() + ')(' + JSON.stringify(arg) + ')'
 
@@ -41,14 +71,50 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const NODE_PROBLEM = require('./lib/env.js').nodeProblem()
 if (NODE_PROBLEM) log(NODE_PROBLEM)
 
+function ownCapturePid(port) {
+  try {
+    const pid = +execFileSync('lsof', ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).trim().split('\n')[0]
+    const [uid, ...args] = execFileSync('ps', ['-o', 'uid=,args=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/)
+    return pid && +uid === process.getuid() && args.some((x) => /ir-capture\.js$/.test(x)) ? pid : null
+  } catch (_e) { return null }
+}
 const isTabId = (t) => typeof t === 'number' || /^\d+$/.test(t) || /^[0-9A-F]{32}$/i.test(t)
 class Capture {
   constructor(o) { Object.assign(this, o); this.child = null; this.starting = null; this.infoAt = 0; this.infoV = null }
   get base() { return 'http://127.0.0.1:' + this.port }
   async alive() { try { await fetch(this.base + '/info', { signal: AbortSignal.timeout(3000) }); return true } catch (_e) { return false } }
+  async who(fresh) {
+    if (!fresh && this.whoV === 'mokt' && Date.now() - this.whoAt < 10000) return 'mokt'
+    this.whoV = await httpToken.verify(this.base); this.whoAt = Date.now(); return this.whoV
+  }
+  async isMokt() { const w = await this.who(true); return w === 'mokt' || w === 'old' }
+  async trust() {
+    const w = await this.who()
+    if (w === 'mokt') return
+    if (w === 'old') throw new Error('an older Mokt (ir-capture before 1.1.1) is on port ' + this.port + (ircStuck ? ' and restart could not replace it — the person stops that process and restarts their AI app' : ' — call restart: it stops that process and starts the current one'))
+    if (w === 'foreign') throw new Error('port ' + this.port + ' is taken by another program (not Mokt) — close it or set MOKT_PORT to a free port')
+    throw new Error('nothing answers on port ' + this.port)
+  }
+  async stopForeignMokt() {
+    const w = await this.who(true)
+    if (w === 'down') return
+    if (w === 'foreign') throw new Error('port ' + this.port + ' is taken by another program (not Mokt) — close it or set MOKT_PORT to a free port')
+    if (w === 'mokt') await fetch(this.base + '/stop', { method: 'POST', headers: httpToken.headers(), redirect: 'error', signal: AbortSignal.timeout(3000) }).catch(() => {})
+    else {
+      const pid = ownCapturePid(this.port)
+      if (!pid) throw new Error('an older Mokt is on port ' + this.port + ' but it is not this user\'s ir-capture — close it by hand')
+      try { process.kill(pid) } catch (_e) {  }
+    }
+    this.whoV = null
+    for (let k = 0; k < 25 && await this.alive(); k++) await sleep(200)
+  }
   async ensure() {
     if (this.child && await this.alive()) return
-    if (!this.own && await this.alive()) return
+    if (!this.own && await this.alive()) {
+      const w = await this.who(true)
+      if (w === 'mokt' || w === 'old') return
+      throw new Error('port ' + this.port + ' is taken by another program (not Mokt) — close it or set MOKT_PORT to a free port')
+    }
     if (this.own && !this.child && await this.alive()) throw new Error('port ' + this.port + ' (' + this.label + ') is taken by another process — set MOKT_GUEST_PORT')
     if (this.mode === 'attach') throw new Error('nothing is running at ' + this.base + ' — start node tools/ir-capture.js --serve or --bridge, or remove MOKT_MODE=attach')
     if (!this.starting) this.starting = (async () => {
@@ -83,8 +149,9 @@ class Capture {
         if (j?.stale && ctx.ref) ctx.lines.push('⚠ the page changed since you looked — check @N with outline')
       }
     }
-    const r = await fetch(this.base + route, route === '/tabs' ? { signal: AbortSignal.timeout(10000) }
-      : { method: 'POST', body: JSON.stringify(body || {}), signal: AbortSignal.timeout(minutes * 60000) })
+    await this.trust()
+    const r = await fetch(this.base + route, route === '/tabs' ? { headers: httpToken.headers(), redirect: 'error', signal: AbortSignal.timeout(10000) }
+      : { method: 'POST', headers: httpToken.headers(), body: JSON.stringify(body || {}), redirect: 'error', signal: AbortSignal.timeout(minutes * 60000) })
     const t = await r.text()
     let v; try { v = JSON.parse(t) } catch (_e) { v = t }
     if (!r.ok) {
@@ -113,7 +180,8 @@ class Capture {
   async stop() {
     const c = this.child
     if (c) {
-      await fetch(this.base + '/stop', { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {})
+      if (await this.who(true) === 'mokt') await fetch(this.base + '/stop', { method: 'POST', headers: httpToken.headers(), redirect: 'error', signal: AbortSignal.timeout(2000) }).catch(() => {})
+      this.whoV = null
       await Promise.race([new Promise((r) => c.once('exit', r)), sleep(3000)])
       if (this.child) this.child.kill()
     }
@@ -147,17 +215,23 @@ const mtimes = () => myFiles.map((f) => { try { return fs.statSync(f).mtimeMs } 
 const STARTED = mtimes()
 const told = new Set()
 let extStuck = null
+let ircStuck = null
 const older = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let k = 0; k < 3; k++) { if ((x[k] || 0) !== (y[k] || 0)) return (x[k] || 0) < (y[k] || 0) } return false }
 async function staleNotes(C) {
   const now = diskVersion(), notes = []
   if (mtimes() !== STARTED || now !== VERSION) notes.push('the Mokt MCP server was updated on disk (' + VERSION + ' → ' + now + '), but the old process is answering: reconnect mokt in /mcp')
   try {
     const i = await C.info()
-    if (!i && C.child === null && await C.alive()) notes.push('ir-capture on port ' + C.port + ' is outdated (no /info) — restart it: the restart tool')
-    if (i && i.version && !i.version.includes('v' + now)) notes.push('ir-capture on port ' + C.port + ' runs version ' + (/v[\d.]+/.exec(i.version) || [i.version])[0] + ', disk has v' + now + ' — restart it: the restart tool')
+    if (!i && C.child === null && await C.alive() && await C.isMokt()) notes.push(ircStuck ? 'ir-capture on port ' + C.port + ' is still an older Mokt; restart cannot replace it — the person stops that process and restarts their AI app. Do not call restart for this again'
+      : 'ir-capture on port ' + C.port + ' is outdated — restart it: the restart tool')
+    if (i && i.version && !i.version.includes('v' + now)) {
+      const old = (/v[\d.]+/.exec(i.version) || [i.version])[0]
+      notes.push(ircStuck === i.version ? 'ir-capture on port ' + C.port + ' is still ' + old + ' from an older Mokt install; restart cannot replace it — the person stops that process and restarts their AI app. Do not call restart for this again'
+        : 'ir-capture on port ' + C.port + ' runs version ' + old + ', disk has v' + now + ' — restart it: the restart tool')
+    }
     if (i && i.mode === 'bridge' && typeof i.extension === 'string' && /^\d/.test(i.extension) && older(i.extension, extDisk()) && extStuck !== i.extension) notes.push('the extension in Chrome is ' + i.extension + ', disk has ' + extDisk() + ': the restart tool (or chrome://extensions → Mokt → reload). Everything works on ' + i.extension + ' meanwhile')
     if (i && i.mode === 'serve' && C.port === PORT && C.mode !== 'serve' && fs.existsSync(path.join(os.homedir(), '.mokt', 'bridge-key'))) notes.push('Mokt is running its own Chrome (serve): the person\'s sign-ins and tabs are not here. To use their Chrome: restart {"mode":"bridge"}')
-    if (i && i.mode === 'bridge' && i.extension === null) notes.push('the bridge is running, but the Mokt extension is not connected: ask the person to open Chrome with the Mokt extension (the bridge key goes into its Options); the bridge waits while Chrome is closed')
+    if (i && i.mode === 'bridge' && i.extension === null) notes.push('the bridge is running, but the Mokt extension is not connected. Ask the person what their Mokt settings page shows (right-click the Mokt icon → Options): the Mokt MCP switch at the bottom may be off (they turn it on), the key may be deleted (call restart {\"mode\":\"bridge\"} — it puts the key on their clipboard), or Chrome is closed (the bridge waits). No Mokt icon at all: ' + STORE + ' → Add to Chrome')
   } catch (_e) {  }
   const fresh = notes.filter((n) => !told.has(n)); fresh.forEach((n) => told.add(n))
   return fresh
@@ -257,6 +331,10 @@ function liftFailed(reports) {
 }
 
 const tabViewport = new Map()
+const STORE = 'https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh'
+
+const SIGNIN_JS = "(() => { const v = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 }; return [...document.querySelectorAll('input[type=password]')].some(v) || /\\/(log-?in|sign-?in|signin|auth)(\\/|\\?|$)/i.test(location.pathname) })()"
+
 function viewports(a, viaBridge) {
   let v = a.viewport !== undefined ? a.viewport : (a.width ? { width: a.width, height: a.height } : null)
   if (a.tab && v !== null && !Array.isArray(v)) tabViewport.set(String(a.tab), v)
@@ -504,8 +582,8 @@ async function doOutline(C, a) {
   const size = viaBridge || !v ? {} : { width: v.width, height: v.height }
   a = await aim(C, a)
   if (a.steps && a.steps.length) await C.call('/steps', Object.assign({ tab: a.tab, steps: prepSteps(a.steps) }, size))
-  const js = '(() => { ' + OUTLINE_JS + '\nreturn irOutline(' + JSON.stringify({ select: REF(a.select), max: a.max, selectors: a.selectors, exclude: a.exclude, visible: a.visible, covered: a.covered, background: a.background }) + ') })()'
-  const text = String(await C.call('/eval', Object.assign({ js, tab: a.tab }, size)))
+  const js = '(async () => { ' + OUTLINE_JS + '\nconst text = irOutline(' + JSON.stringify({ select: REF(a.select), max: a.max, selectors: a.selectors, exclude: a.exclude, visible: a.visible, covered: a.covered, background: a.background }) + '); return { text, hasFixed: ' + scrollStyles.hasFixed + ' } })()'
+  const outlineResult = await C.call('/eval', Object.assign({ js, tab: a.tab }, size)); const text = String(outlineResult.text); const scroll = outlineResult.hasFixed ? scrollStyles.format(await scrollStyles.run(C, a.tab, { select: REF(a.select) }).catch(() => [])) : ''
   await injectCheck(C, a.tab, a.select)
   const modalOnly = /^modal "[^\n]* is open — showing only it/m.test(text)
   let hot = ''
@@ -528,7 +606,7 @@ async function doOutline(C, a) {
     } catch (_e) {  }
   }
   if (viaBridge) await C.call('/journal', { tab: a.tab, action: 'map' }).catch(() => {})
-  return (a.opened ? 'tab ' + a.opened + ' (opened for you; close it with close)\n' : '') + (a.note ? '⚠ ' + a.note + '\n' : '') + text + hot + mo
+  return (a.opened ? 'tab ' + a.opened + ' (opened for you; close it with close)\n' : '') + (a.note ? '⚠ ' + a.note + '\n' : '') + text + (scroll ? '\n' + scroll : '') + hot + mo
 }
 async function keepScroll(C, a, fn) {
   if (a.tab === undefined || a.tab === null || a.url) return fn()
@@ -628,6 +706,7 @@ function outFile(out, name, ext) {
   const dir = /[\/\\]$/.test(o) || (fs.existsSync(o) && fs.statSync(o).isDirectory()) || !path.extname(o)
   return dir ? path.join(o, name + ext) : o
 }
+const hiddenWarned = new Set()
 async function doShot(C, a) {
   const viaBridge = await C.isBridge()
   const vs = viewports(a, viaBridge), many = vs.length > 1
@@ -647,7 +726,7 @@ async function doShot(C, a) {
   }
   if (viaBridge) {
     let vis = null; try { vis = await C.call('/eval', { tab: a.tab, js: 'document.visibilityState' }) } catch (_e) {  }
-    if (vis === 'hidden') for (const x of results) x.warnings.push('the tab is in the background: Chrome may not draw lazy content there (charts, canvas, video) — empty blocks may be empty only in the shot. If something is missing, open the page with foreground: true (ask the person first) and shoot again')
+    if (vis === 'hidden' && !hiddenWarned.has(String(a.tab)) && hiddenWarned.add(String(a.tab))) for (const x of results) x.warnings.push('the tab is in the background: Chrome may not draw lazy content there (charts, canvas, video) — empty blocks may be empty only in the shot. If something is missing, open the page with foreground: true (ask the person first) and shoot again')
   }
   return many ? { results } : results[0]
 }
@@ -684,56 +763,12 @@ async function evalSized(C, a, js) {
 }
 async function doSpec(C, a) {
   a = await aim(C, a)
-  const arg = { selectors: Array.isArray(a.selectors) ? a.selectors.map(REF) : Object.fromEntries(Object.entries(a.selectors || {}).map(([k, v]) => [k, REF(v)])), props: a.props }
+  const arg = { selectors: Array.isArray(a.selectors) ? a.selectors.map(REF) : Object.fromEntries(Object.entries(a.selectors || {}).map(([k, v]) => [k, REF(v)])), props: a.props, vis: a.vis }
   return { tabId: a.opened, spec: await evalSized(C, a, onPage(pageSpec, arg)) }
 }
-const SPEC_ORDER = ['n', 'box', 'font', 'ls', 'case', 'color', 'bg', 'pad', 'margin', 'border', 'radius', 'layout', 'opacity', 'shadow', 'backdrop', 'text', 'error']
-const specKeys = (r) => [...SPEC_ORDER.filter((k) => k in r), ...Object.keys(r).filter((k) => !SPEC_ORDER.includes(k))]
+const { specDiff, specKeys } = require('./lib/spec-diff.js')
+const autoPairs = require('./lib/auto-pairs.js')
 const specText = (spec) => Object.entries(spec || {}).map(([k, r]) => k + ' | ' + (r ? specKeys(r).map((p) => p + ' ' + r[p]).join(' · ') : 'not on the page')).join('\n')
-const DIFF_WEIGHT = { missing: 100, extra: 100, error: 100, box: 35, font: 16, text: 12, layout: 8, color: 4, bg: 4, other: 2 }
-function specDiff(x, y, tol, positions) {
-  const near = (p, q) => {
-    const a = String(p).match(/-?\d+(\.\d+)?/g), b = String(q).match(/-?\d+(\.\d+)?/g)
-    if (!a || !b || a.length !== b.length || String(p).replace(/-?\d+(\.\d+)?/g, '#') !== String(q).replace(/-?\d+(\.\d+)?/g, '#')) return false
-    return a.every((v, i) => Math.abs(+v - +b[i]) <= tol)
-  }
-  const groups = [], counts = new Map()
-  const keys = new Set([...Object.keys(x), ...Object.keys(y)])
-  const box = (v) => !positions && v ? v.replace(/^\S+\s/, '') : v
-  for (const selector of keys) {
-    const p = x[selector], q = y[selector], changes = []
-    function add(property, category, line) {
-      const weight = Object.hasOwn(DIFF_WEIGHT, property) ? DIFF_WEIGHT[property] : DIFF_WEIGHT.other
-      changes.push({ property, weight, line })
-      counts.set(category, (counts.get(category) || 0) + 1)
-    }
-    if (!p || !q) {
-      if (p === q) continue
-      const kind = p ? 'missing' : 'extra'
-      add(kind, kind, selector + ': ' + (p ? 'present → missing' : 'missing → present'))
-    } else {
-      for (const f of new Set([...specKeys(p), ...specKeys(q)])) {
-        if (f === 'n') continue
-        const a = f === 'box' ? box(p[f]) : p[f], b = f === 'box' ? box(q[f]) : q[f]
-        if (a === b || (a !== undefined && b !== undefined && f !== 'text' && near(a, b))) continue
-        const category = f === 'box' ? (positions && a?.split(' ')[1] === b?.split(' ')[1] ? 'position' : 'wrong size')
-          : f === 'text' || f === 'error' ? f : 'style'
-        add(f, category, selector + '.' + f + ': ' + (a ?? '—') + ' → ' + (b ?? '—'))
-      }
-    }
-    if (!changes.length) continue
-    changes.sort((a, b) => b.weight - a.weight || a.property.localeCompare(b.property))
-    groups.push({ selector, weight: changes[0].weight, penalty: Math.min(100, changes.reduce((n, c) => n + c.weight, 0)),
-      diff: changes.map((c) => c.line) })
-  }
-  groups.sort((a, b) => b.weight - a.weight || b.penalty - a.penalty)
-  const worst = groups.reduce((n, g) => Math.max(n, g.penalty), 0)
-  const mean = groups.reduce((n, g) => n + g.penalty, 0) / Math.max(1, keys.size)
-  const score = groups.length ? Math.min(99, Math.round(100 - (worst + 3 * mean) / 4)) : 100
-  const verdict = score >= 95 ? 'match' : score >= 80 ? 'close' : score >= 50 ? 'partial' : 'different'
-  return { same: !groups.length, diff: groups.flatMap((g) => g.diff), groups, score, verdict,
-    summary: ['missing', 'extra', 'error', 'wrong size', 'position', 'text', 'style'].filter((k) => counts.has(k)).map((k) => counts.get(k) + ' ' + k).join(', ') }
-}
 
 async function pixelMap({ images, url, maxPx }) {
   if (location.href !== url) throw new Error('compare: the canvas tab navigated away')
@@ -775,6 +810,22 @@ async function pixelMap({ images, url, maxPx }) {
 }
 
 const PIXELS_MAX = +(process.env.MOKT_PIXELS_MAX || 1440 * 12000)
+async function isolated(C, fn, args) {
+  const srv = require('node:http').createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" })
+    res.end('<!doctype html><title>Mokt</title>')
+  })
+  let tab
+  try {
+    await new Promise((resolve, reject) => srv.once('error', reject).listen(0, '127.0.0.1', resolve))
+    const url = 'http://127.0.0.1:' + srv.address().port + '/'
+    tab = await C.call('/open', { url })
+    return await C.call('/eval', { tab: tab.tabId, js: onPage(fn, Object.assign({ url }, args)) })
+  } finally {
+    if (tab) await C.call('/close', { tab: tab.tabId, back: tab.back }).catch(() => {})
+    srv.close()
+  }
+}
 async function comparePixels(C, a, b, file) {
   const bytes = fs.statSync(a).size + fs.statSync(b).size
   if (bytes > 40e6) throw new Error('compare: shots are ' + Math.round(bytes / 1e6) + ' MB together — too big for pixels; use shot.select for a block')
@@ -798,9 +849,17 @@ async function comparePixels(C, a, b, file) {
 }
 
 function compareText(r, full) {
+  if (r.map) {
+    const lines = [r.map.text]
+    if (full) for (const i of r.map.issues.slice(5)) lines.push('#' + i.id + ' ' + i.selector + ' — ' + i.prop + ' ' + i.stand + ' → ' + i.site)
+    lines.push(JSON.stringify({ a: r.a, b: r.b, issues: r.map.issues.map(({ id, selector, prop, site, stand, times, level, score }) => ({ id, selector, prop, stand, site, times, level, score })), accepted: r.map.accepted }))
+    return lines.join('\n')
+  }
   const title = 'score ' + r.score + '/100 · ' + r.verdict
   const meta = full || r.a.tabId || r.b.tabId || r.a.shot || r.b.shot
-  const lines = [title + (r.summary ? ' — ' + r.summary : '')]
+  const un = r.unchecked || []
+  const lines = [title + (r.summary ? ' — ' + r.summary : '') + (un.length ? ' · ' + un.length + ' unchecked' : '')]
+  if (un.length) lines.push('unchecked: ' + un.slice(0, 6).join(', ') + (un.length > 6 ? ' +' + (un.length - 6) : '') + ' — on neither page; the score covers the rest only')
   const shown = full ? r.diff : r.diff.slice(0, 20)
   lines.push(...shown)
   if (shown.length < r.diff.length) lines.push('… ' + (r.diff.length - shown.length) + ' more (full: true — all)')
@@ -814,26 +873,276 @@ function compareText(r, full) {
   }
   return lines.join('\n')
 }
+const urlFree = (spec) => JSON.parse(JSON.stringify(spec).replace(/url\((?:\\"|')?[^)"\\']*(?:\\"|')?\)?/g, 'url(…)'))
+function idDiffLines(sx, sy, x, y, tol, noUrl) {
+  const d = specDiff(noUrl ? urlFree(sx) : sx, noUrl ? urlFree(sy) : sy, tol, false)
+  const label = (i) => (/^n/.test(i) ? '' : '#' + i + ' ') + (y.label[i] || x.label[i] || '')
+  const changes = []
+  for (const g of d.groups) for (const line of g.diff) {
+    const m = /^(\w+)(?:\.(\w+))?: (.*)$/.exec(line); if (!m) continue
+    if (m[2] === 'text' && !(y.leaf[m[1]] ?? x.leaf[m[1]])) continue
+    changes.push({ id: m[1], prop: m[2], value: m[3], line: !m[2] ? (sy[m[1]] ? '+ added ' : '- removed ') + label(m[1]) : label(m[1]) + ' · ' + m[2] + ' ' + m[3] })
+  }
+  const touched = new Set(changes.filter((c) => c.prop !== 'box').map((c) => c.id))
+  for (const t of y.added) if (t.in) touched.add(t.in)
+  const up = (i) => { const out = []; for (let p = y.parent[i] ?? x.parent[i]; p; p = y.parent[p] ?? x.parent[p]) out.push(p); return out }
+  const causes = new Set(); for (const i of touched) { causes.add(i); for (const p of up(i)) causes.add(p) }
+  const kept = changes.filter((c) => c.prop !== 'box' || !causes.has(c.id))
+  return { changes: kept, lines: kept.map((c) => c.line).concat(y.added.map((t) => '+ added ' + t.text + (t.after ? ' after #' + t.after : t.in ? ' in #' + t.in : ''))) }
+}
+function byStates(per, prefix = '') {
+  const all = per.length > 1 ? per[0].lines.filter((l) => per.every((p) => p.lines.includes(l))) : []
+  const out = all.map((l) => prefix + 'all states · ' + l)
+  const where = new Map()
+  for (const p of per) for (const l of p.lines) if (!all.includes(l)) where.set(l, (where.get(l) || []).concat(p.state))
+  for (const [l, sts] of where) out.push(prefix + (per.length > 1 ? sts.join(', ') + ' · ' : '') + l)
+  return out
+}
+async function withSnippetDocs(C, docs, fn) {
+  const srv = require('node:http').createServer((req, res) => {
+    const k = req.url.slice(1, 2)
+    res.writeHead(docs[k] ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(docs[k] || '')
+  })
+  const tabs = []
+  try {
+    await new Promise((resolve, reject) => srv.once('error', reject).listen(0, '127.0.0.1', resolve))
+    const base = 'http://127.0.0.1:' + srv.address().port + '/'
+    return await fn(async (k) => { const t = await C.call('/open', { url: base + k }); tabs.push(t); return t.tabId })
+  } finally {
+    for (const t of tabs) await C.call('/close', { tab: t.tabId, back: t.back }).catch(() => {})
+    srv.close()
+  }
+}
+const toState = (tab, st) => ({ tab, js: '(async () => { location.hash = ' + JSON.stringify(st.toLowerCase().replace(/\W+/g, '-')) + '; await new Promise((r) => setTimeout(r, 30)); return true })()' })
+function loadSnippet(file) {
+  const back = fs.readFileSync(file, 'utf8')
+  const id = (/data-mokt-snippet="([0-9a-f]+)"/.exec(back) || [])[1]
+  if (!id) throw new Error('compare: ' + file + ' is not a Mokt snippet (no data-mokt-snippet)')
+  const home = path.join(os.homedir(), '.mokt', 'snippets', id)
+  if (!fs.existsSync(path.join(home, 'original.html'))) throw new Error('compare: no original for snippet ' + id + ' on this computer — it was made elsewhere')
+  return { id, back, original: fs.readFileSync(path.join(home, 'original.html'), 'utf8'), meta: JSON.parse(fs.readFileSync(path.join(home, 'meta.json'), 'utf8')) }
+}
+
+async function snippetTransfer(C, a) {
+  const { id, back, original, meta } = loadSnippet(tilde(String(a.snippet)))
+  const tol = a.tolerance === undefined ? 0.5 : +a.tolerance
+  const page = a.tab
+  const defs = meta.stateDefs || []
+  const states = meta.states && meta.states.length ? meta.states : ['Default']
+  const FILE = { attr: 'data-mokt-id', root: '.mg-extract [data-mokt-id]', fill: true }
+  return withSnippetDocs(C, { r: back, o: original }, async (open) => {
+    const R = await open('r'), O = await open('o')
+    const vp = await C.call('/eval', { tab: page, js: '({ width: innerWidth, height: innerHeight })' })
+    for (const t of [R, O]) await C.call('/steps', { tab: t, settle: false, steps: sizeStep(vp) })
+    const left = [], conflicts = [], fileOnly = []
+    const fresh = async () => {
+      await C.call('/eval', { tab: page, js: '(window.__moktFresh = 1, location.reload(), true)' }).catch(() => {})
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 250))
+        const ok = await C.call('/eval', { tab: page, js: '!window.__moktFresh && document.readyState === "complete"' }).catch(() => false)
+        if (ok === true) break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    try {
+      for (const st of states) {
+        const def = defs.find((d) => d && d.name === st)
+        if (def && !def.steps) { fileOnly.push(st); continue }
+        await fresh()
+        if (def && def.steps) await C.call('/steps', { tab: page, steps: prepSteps(def.steps) })
+        await Promise.all([C.call('/eval', toState(R, st)), C.call('/eval', toState(O, st))])
+        const [kr, ko, kp] = await Promise.all([
+          C.call('/eval', { tab: R, js: onPage(snippet.skeleton, FILE) }), C.call('/eval', { tab: O, js: onPage(snippet.skeleton, FILE) }),
+          C.call('/eval', { tab: page, js: onPage(snippet.skeleton, { select: REF(meta.select) }) })])
+        if (!kp) throw new Error('compare: no "' + meta.select + '" on this page')
+        const ids = (skel) => Object.fromEntries([...snippet.align(kp, skel)].map(([k, v]) => [k, v]))
+        await C.call('/eval', { tab: page, js: onPage(snippet.applyIds, { map: ids(kr), attr: 'data-msr', keep: true }) })
+        await C.call('/eval', { tab: page, js: onPage(snippet.applyIds, { map: ids(ko), attr: 'data-mso' }) })
+        const [ir, io] = await Promise.all(['data-msr', 'data-mso'].map((attr) => C.call('/eval', { tab: page, js: onPage(snippet.idsInfo, { attr, box: '[' + attr + ']' }) })))
+        const pre = (o, p) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [p + k, v]))
+        const both = await C.call('/eval', { tab: page, js: onPage(pageSpec, { selectors: { ...pre(ir && ir.sel, 'r'), ...pre(io && io.sel, 'o') } }) })
+        const part = (p) => Object.fromEntries(Object.entries(both || {}).filter(([k]) => k.startsWith(p)).map(([k, v]) => [k.slice(1), v]))
+        const pr = { info: ir, spec: part('r') }, po = { info: io, spec: part('o') }
+        const fileInfo = async (tab) => { const info = await C.call('/eval', { tab, js: onPage(snippet.idsInfo, { attr: 'data-mokt-id', box: '.mg-extract' }) }); return { info, spec: await C.call('/eval', { tab, js: onPage(pageSpec, { selectors: info.sel }) }) } }
+        const fr = await fileInfo(R), fo = await fileInfo(O)
+        const onPageNow = idDiffLines(fo.spec, po.spec, fo.info, po.info, tol, true).changes
+        const inReturned = new Map(idDiffLines(fo.spec, fr.spec, fo.info, fr.info, tol, true).changes.map((c) => [c.id + '.' + c.prop, c]))
+        const after = (v) => String(v || '').split(' → ').pop().trim()
+        const mine = []
+        for (const c of onPageNow) {
+          const f = inReturned.get(c.id + '.' + c.prop)
+          if (!f) mine.push(c)
+          else if (c.prop && after(f.value) !== after(c.value)) mine.push({ ...c, line: c.line + ' · file: ' + after(f.value) })
+        }
+        conflicts.push({ state: st, lines: mine.map((c) => c.line) })
+        const clash = new Set(mine.map((c) => c.id + '.' + c.prop))
+        const todo = idDiffLines(pr.spec, fr.spec, pr.info, fr.info, tol, true)
+        left.push({ state: st, lines: todo.changes.filter((c) => !clash.has(c.id + '.' + c.prop)).map((c) => c.line).concat(todo.lines.slice(todo.changes.length)) })
+      }
+    } finally { await C.call('/eval', { tab: page, js: '(() => { for (const a of ["data-msr", "data-mso", "data-mskel"]) for (const e of document.querySelectorAll("[" + a + "]")) e.removeAttribute(a); return true })()' }).catch(() => {}) }
+    const l = byStates(left, 'left · '), c = byStates(conflicts, 'conflict · ')
+    const checked = states.filter((s) => !fileOnly.includes(s))
+    const n = (list, st) => ((list.find((x) => x.state === st) || {}).lines || []).length
+    const summary = checked.map((st) => st + ': ' + (n(left, st) || n(conflicts, st) ? [n(left, st) && n(left, st) + ' left', n(conflicts, st) && n(conflicts, st) + ' conflict' + (n(conflicts, st) > 1 ? 's' : '')].filter(Boolean).join(', ') : 'matches')).join(' · ')
+    const head = 'transfer check · snippet ' + id + ' · ' + (meta.name || 'block') + ' · block ' + meta.select + ' · ' + summary + (fileOnly.length ? ' · ' + fileOnly.join(', ') + ': in the file only' : '')
+    const notes = []
+    if (l.length) notes.push('left: values page → returned file — move them into the project.')
+    if (c.length) notes.push('conflict: values original snippet → page now — changed on the page since the snippet was made; "· file: X" — the returned file changed it too, to X. Keep the page value or ask, do not overwrite blindly.')
+    if (!l.length && !c.length) notes.push('The page matches the returned file' + (fileOnly.length ? ' (except ' + fileOnly.join(', ') + ', checked in the file only)' : '') + '.')
+    return [head, ...(a.full ? l : l.slice(0, 30)), ...c.slice(0, 15), ...notes].join('\n')
+  })
+}
+
+async function snippetDiff(C, a) {
+  const { id, back, original, meta } = loadSnippet(tilde(String(a.snippet)))
+  const tol = a.tolerance === undefined ? 0.5 : +a.tolerance
+  return withSnippetDocs(C, { o: original, r: back }, async (open) => {
+    const O = await open('o'), R = await open('r')
+    const states = meta.states && meta.states.length ? meta.states : ['Default']
+    const per = []
+    for (const st of states) {
+      await Promise.all([C.call('/eval', toState(O, st)), C.call('/eval', toState(R, st))])
+      const side = async (tab) => { const info = await C.call('/eval', { tab, js: onPage(snippet.idsInfo, { attr: 'data-mokt-id', box: '.mg-extract' }) }); return { info, spec: await C.call('/eval', { tab, js: onPage(pageSpec, { selectors: info.sel }) }) } }
+      const x = await side(O), y = await side(R)
+      per.push({ state: st, lines: idDiffLines(x.spec, y.spec, x.info, y.info, tol).lines })
+    }
+    const out = byStates(per)
+    const head = 'snippet ' + id + ' · ' + (meta.name || 'block') + ' from ' + meta.url + ' · block ' + meta.select + ' · '
+      + (out.length ? out.length + ' change' + (out.length === 1 ? '' : 's') + ' (values: original → returned)' : 'no changes')
+    const shown = a.full ? out : out.slice(0, 30)
+    const tail = shown.length < out.length ? ['… ' + (out.length - shown.length) + ' more (full: true — all)'] : []
+    const hint = out.length ? ['Move these into the project\'s own styles and markup.'] : []
+    return [head, ...shown, ...tail, ...hint].join('\n')
+  })
+}
+async function loadProblem(C, tab) {
+  const js = `(() => { const n = performance.getEntriesByType('navigation')[0]; return JSON.stringify({ href: location.href, status: n && n.responseStatus || 0 }) })()`
+  let r
+  try { r = JSON.parse(await C.call('/eval', { tab, js })) } catch (_e) { return '' }
+  if (/^chrome-error:/.test(r.href)) return 'the page did not load (browser error page)'
+  if (r.status >= 400) return 'the server answered ' + r.status
+  return ''
+}
+async function doTransfer(C, a) {
+  const sel = (i) => (Array.isArray(a.select) ? a.select[i] : a.select)
+  if (!a.a || !a.b || !sel(0) || !sel(1)) throw new Error('compare transfer: needs a (reference), b (component) and select — CSS of the block, or [reference, component]')
+  if (Array.isArray(a.viewport)) throw new Error('compare transfer: one viewport per call for now')
+  if (a.selectors || a.snippet) throw new Error('compare transfer: pairs are found by place — drop selectors / snippet')
+  const base = outFile(a.out, safe(a.name || 'transfer'), '.png').replace(/\.png$/i, '')
+  const opened = []
+  try {
+    const side = async (s, i) => {
+      if (!s || (!s.tab && !s.url)) throw new Error('compare transfer: ' + 'ab'[i] + ' needs tab or url')
+      const v = s.viewport || a.viewport
+      const t = await aim(C, Object.assign({}, s, { viewport: v }))
+      if (t.opened) opened.push(t.opened)
+      const bad = await loadProblem(C, t.tab)
+      if (bad) throw new Error('compare transfer: ' + 'ab'[i] + ' (' + (i ? 'component' : 'reference') + ') ' + (s.url || 'tab ' + s.tab) + ' — ' + bad + '; nothing compared')
+      let page
+      try { page = await evalSized(C, Object.assign({}, t, { viewport: v }), onPage(transfer.pageTransfer, { select: REF(sel(i)) })) }
+      catch (e) { throw new Error(String(e.message || e).replace(/^(Error: )+/, '').replace('compare transfer:', 'compare transfer: ' + 'ab'[i] + ' (' + (i ? 'component' : 'reference') + '):')) }
+      const shot = await doShot(C, { tab: t.tab, viewport: v, select: sel(i), out: base + '-' + 'ab'[i] + '.png' })
+      return { page, shot }
+    }
+    const A = await side(a.a, 0), B = await side(a.b, 1)
+    const { pairs, unchecked } = transfer.pairUp(A.page.items, B.page.items)
+    const png = (x) => ({ png: fs.readFileSync(x.shot.path, 'base64'), clip: x.shot.clip })
+    const images = pairs.filter(([x]) => x.kind === 'image').map(([x, y]) => [x.box, y.box])
+    const first = await isolated(C, transfer.pagePairs, { a: png(A), b: png(B), images, places: [] })
+    const places = transfer.observe(A.page.items, B.page.items, pairs, first.delta, B.page.vw).map((p, i) => Object.assign({ n: i + 1 }, p))
+    let sheet
+    if (places.length) {
+      const second = await isolated(C, transfer.pagePairs, { a: png(A), b: png(B), images: [], places: places.slice(0, 6) })
+      if (second.sheet) { sheet = base + '-pairs.png'; fs.writeFileSync(sheet, Buffer.from(second.sheet, 'base64')) }
+    }
+    const r = { window: B.page.vw + '×' + B.page.vh, pairs: pairs.length, unchecked, places, sheet, frameOnly: pairs.length === 1 && A.page.items[0].kind === 'root' && B.page.items[0].kind === 'root' && A.page.items.length === 1 && B.page.items.length === 1 }
+    return { text: transfer.text(r), places: places.map((p) => ({ n: p.n, title: p.title, a: p.a, b: p.b })), unchecked, sheet, a: { shot: A.shot.path }, b: { shot: B.shot.path } }
+  } finally {
+    for (const t of opened) await C.call('/close', { tab: t, back: backOf.get(String(t)) }).catch(() => {})
+  }
+}
 async function doCompare(C, a) {
+  if (!a.a || !a.b || (!a.selectors && !a.map)) throw new Error('compare: needs a, b and selectors (or map: true to pick pairs itself, or snippet: path of a returned snippet)')
   if (a.pixels && !a.shot) throw new Error('compare: pixels requires shot')
+  if (a.shot?.viewport !== undefined && a.viewport !== undefined && JSON.stringify(a.shot.viewport) !== JSON.stringify(a.viewport))
+    throw new Error('compare: viewport and shot.viewport differ — pass one size, it is used for both the measurement and the shot')
   const viewport = a.shot?.viewport || a.viewport
   if (a.shot && Array.isArray(viewport) && viewport.length !== 1) throw new Error('compare: use one viewport for a pair of shots')
-  const base = a.shot && outFile(a.shot.out || a.out, safe(a.shot.name || a.name || 'compare'), '.png').replace(/\.png$/i, '')
+  const base = (a.shot || a.map) && outFile(a.shot?.out || a.out, safe(a.shot?.name || a.name || 'compare'), '.png').replace(/\.png$/i, '')
   const tol = a.tolerance === undefined ? 0.5 : +a.tolerance
   const pickSel = (i) => (Array.isArray(a.selectors) ? a.selectors : Object.fromEntries(Object.entries(a.selectors || {}).map(([k, v]) => [k, Array.isArray(v) ? v[i] : v])))
   const side = async (s, label) => {
     if (!s || (!s.tab && !s.url)) throw new Error('compare: ' + label + ' needs tab or url')
-    const r = await doSpec(C, Object.assign({ selectors: pickSel(label === 'a' ? 0 : 1), props: a.props, viewport: a.viewport, steps: s.steps }, s))
+    const v = s.viewport || viewport
+    const r = await doSpec(C, Object.assign({ selectors: pickSel(label === 'a' ? 0 : 1), props: a.props, steps: s.steps, vis: !!a.map }, s, { viewport: v }))
     let shot = null
-    if (a.shot) {
-      shot = await doShot(C, { ...a.shot, viewport, url: undefined, tab: r.tabId || s.tab, out: base + '-' + label + '.png' })
+    if (a.shot || (a.map && label === 'b')) {
+      shot = await doShot(C, { ...(a.shot || { full: true }), viewport: v, url: undefined, tab: r.tabId || s.tab, out: base + '-' + label + '.png' })
     }
-    return Object.assign(r, { shot: shot && shot.path })
+    return Object.assign(r, { shot: shot && shot.path, shotInfo: shot })
+  }
+  let auto = null
+  if (!a.selectors) {
+    const prep = async (s, label) => {
+      if (!s || (!s.tab && !s.url)) throw new Error('compare: ' + label + ' needs tab or url')
+      const v = s.viewport || viewport
+      const t = await aim(C, Object.assign({}, s, { viewport: v }))
+      const bad = await loadProblem(C, t.tab)
+      if (bad) { if (t.opened) await C.call('/close', { tab: t.opened, back: backOf.get(String(t.opened)) }).catch(() => {}); throw new Error('compare: ' + label + ' ' + (s.url || 'tab ' + s.tab) + ' — ' + bad + '; nothing compared') }
+      const sk = await evalSized(C, t, onPage(autoPairs.pageSkeleton, { select: Array.isArray(a.select) ? a.select[label === 'a' ? 0 : 1] : a.select }))
+      return { s: Object.assign({}, s, { url: undefined, tab: t.tab, steps: undefined, opened: t.opened }), sk }
+    }
+    const pa = await prep(a.a, 'a'), pb = await prep(a.b, 'b')
+    a.a = pa.s; a.b = pb.s
+    const m = autoPairs.matchPairs(pa.sk, pb.sk)
+    if (process.env.MOKT_AUTO_DEBUG) fs.writeFileSync(process.env.MOKT_AUTO_DEBUG, JSON.stringify({ a: pa.sk, b: pb.sk, m }, null, 1))
+    a = Object.assign({}, a, { selectors: autoPairs.toSelectors(m) })
+    auto = { paired: m.pairs.length, missing: m.missing.length, extra: m.extra.length, ambiguous: m.ambiguous, partial: pa.sk.partial || pb.sk.partial, skipped: m.skipped,
+      nodes: [pa.sk.nodes.length, pb.sk.nodes.length], opened: [pa.s.opened, pb.s.opened] }
   }
   const A = await side(a.a, 'a'), B = await side(a.b, 'b')
+  if (auto) { A.tabId = A.tabId || auto.opened[0]; B.tabId = B.tabId || auto.opened[1] }
   const result = specDiff(A.spec, B.spec, tol, a.positions)
   const pixels = a.pixels ? await comparePixels(C, A.shot, B.shot, base + '-diff.png') : undefined
-  return { ...result, pixels, a: { tabId: A.tabId, shot: A.shot }, b: { tabId: B.tabId, shot: B.shot }, aSpec: a.full ? A.spec : undefined, bSpec: a.full ? B.spec : undefined }
+  let map
+  if (a.map) {
+    const info = B.shotInfo || {}
+    const wm = /^(\d+)×(\d+)/.exec(info.window || '')
+    const view = wm ? { w: +wm[1], h: +wm[2] } : null
+    const where = async (x, side) => x.url || (await C.call('/eval', { tab: side.tabId, js: 'location.href.split("#")[0]' }).catch(() => x.tab))
+    const pair = JSON.stringify([await where(a.a, A), await where(a.b, B), auto ? 'auto:' + JSON.stringify(a.select || '') : Object.keys(A.spec).sort(), view && view.w])
+    const before = compareMap.rank(result, A.spec, B.spec, view, compareMap.isAccepted(compareMap.loadAccepted(pair)))
+    const seen = compareMap.peek(pair, [...before.issues, ...before.accepted])
+    const acc = compareMap.accept(pair, a.accept, result, A.spec, B.spec, seen)
+    const ranked = compareMap.rank(result, A.spec, B.spec, view, compareMap.isAccepted(acc.list))
+    const keys = [...new Set([...Object.keys(A.spec), ...Object.keys(B.spec)])]
+    const paired = keys.filter(k => A.spec[k] && B.spec[k] && !A.spec[k].error && !B.spec[k].error)
+    const equal = new Set(auto ? [] : paired)
+    for (const g of result.groups) equal.delete(g.selector)
+    const scope = JSON.stringify([auto ? null : a.selectors, a.props, tol, a.positions, view?.h, a.a.viewport, a.b.viewport])
+    const memo = compareMap.number(pair, [...ranked.issues, ...ranked.accepted], { equal, scope })
+    const shown = ranked.issues
+    const unchecked = result.unchecked
+    const accInfo = { empty: !paired.length && !result.groups.length, coverage: auto ? '' : paired.length + '/' + keys.length + ' paired', accepted: ranked.accepted, unknown: acc.unknown, changed: acc.changed, unchecked }
+    let file
+    const fr = info.clip ? compareMap.frames(shown, info.clip) : []
+    if (B.shot && fr.length) {
+      const k = (+String(info.px || '').split('×')[0] || 0) / (info.clip.width || 1) || 1
+      try {
+        const png = await isolated(C, compareMap.drawMap, { image: fs.readFileSync(B.shot, 'base64'), frames: fr, k })
+        file = base + '-map.png'; fs.writeFileSync(file, Buffer.from(png, 'base64'))
+      } catch (_e) {  }
+    }
+    const sk = (auto && auto.skipped) || {}, skippedN = (sk.pairs || 0) + (sk.missing || 0) + (sk.extra || 0)
+    const autoLine = auto ? 'auto: ' + auto.paired + ' paired' + (auto.missing ? ' · ' + auto.missing + ' only on the site' : '') + (auto.extra ? ' · ' + auto.extra + ' only on the stand' : '')
+      + (auto.ambiguous.length ? ' · unchecked ' + auto.ambiguous.length + ' (no sure pair: ' + auto.ambiguous.slice(0, 3).map((n) => n.role + (n.name ? ' «' + n.name.slice(0, 24) + '»' : '')).join(', ') + (auto.ambiguous.length > 3 ? '…' : '') + ')' : '')
+      + (auto.partial ? ' · page too big: checked the first ' + Math.max(...auto.nodes) + ' elements — narrow with select' : '')
+      + (skippedN ? ' · NOT measured ' + skippedN + ' (' + [sk.pairs && sk.pairs + ' pairs', sk.missing && sk.missing + ' only on the site', sk.extra && sk.extra + ' only on the stand'].filter(Boolean).join(', ') + ', over the limit) — narrow with select' : '') : ''
+    let mapText = compareMap.text(result, shown, memo, file, view, accInfo)
+    if (skippedN || (auto && auto.partial)) mapText = mapText.replace(/^(\d+\/100 · )(\w+)/, '$1$2 in the measured part only')
+    map = { text: (autoLine ? autoLine + '\n' : '') + mapText, issues: shown, accepted: ranked.accepted.length ? ranked.accepted.map((i) => i.id) : undefined, file }
+  }
+  return { ...result, pixels, map, a: { tabId: A.tabId, shot: A.shot }, b: { tabId: B.tabId, shot: B.shot }, aSpec: a.full ? A.spec : undefined, bSpec: a.full ? B.spec : undefined }
 }
 async function canvasFrames(C, a) {
   const out = {}
@@ -849,9 +1158,15 @@ async function canvasFrames(C, a) {
 }
 const doExtract = (C, a) => keepScroll(C, a, () => extractRun(C, a))
 async function extractRun(C, a) {
+  if (a.view === 'lean' && a.inline) throw new Error('extract: view:"lean" and inline:true together — pick one: lean to read the block, inline for the full HTML and CSS')
+  if (a.view === 'lean' && a.snippet) throw new Error('extract: view:"lean" does not apply to snippet:true — the snippet is one file to open or hand off')
+  if (a.view !== undefined && a.view !== 'lean') throw new Error('extract: view can only be "lean"')
   a = await aim(C, a)
+  const scroll = await scrollStyles.run(C, a.tab, { select: REF(a.select) }).catch(() => [])
   const first = wantsReveal(a) ? Object.assign({}, a, { steps: [{ reveal: true }].concat(a.steps || []) }) : a
   const canvases = await canvasFrames(C, a)
+  if (a.snippet) await C.call('/eval', { tab: a.tab, js: onPage(snippet.markIds, { select: REF(a.select) }) })
+  let extraSheets
   let r = await evalSized(C, first, onPage(pageExtract, { select: REF(a.select), canvases }))
   const far = (r.stats.skippedSheets || []).filter((u) => /^https?:/.test(u))
   if (far.length) {
@@ -860,9 +1175,30 @@ async function extractRun(C, a) {
       try { const res = await fetch(href, { signal: AbortSignal.timeout(15000) }); if (res.ok) extra.push({ href, text: await res.text() }) } catch (_e) {  }
       if (extra.reduce((n, x) => n + x.text.length, 0) > 8e6) break
     }
-    if (extra.length) r = await evalSized(C, a, onPage(pageExtract, { select: REF(a.select), extra, canvases }))
+    if (extra.length) { extraSheets = extra; r = await evalSized(C, a, onPage(pageExtract, { select: REF(a.select), extra, canvases })) }
   }
   await injectCheck(C, a.tab, a.select)
+  const scrolledCss = scrollStyles.css(scroll); if (scrolledCss) r.css += '\n\n' + scrolledCss
+  if (a.snippet) {
+    const v = viewports(a, await C.isBridge())[0]
+    const states = []
+    try {
+      for (const st of [].concat(a.states || [])) {
+        if (!st || !st.name) continue
+        if (st.steps) {
+          const x = await evalSized(C, Object.assign({}, a, { steps: st.steps }), '(' + onPage(snippet.markIds, { select: REF(a.select) }) + ', ' + onPage(pageExtract, { select: REF(a.select), extra: extraSheets, canvases }) + ')')
+          states.push({ name: st.name, html: x.html, css: x.css })
+        } else {
+          const kind = ['hover', 'focus', 'active'].find((k) => st[k])
+          if (kind) states.push({ name: st.name, force: kind, select: st[kind] })
+        }
+      }
+    } finally { await C.call('/eval', { tab: a.tab, js: onPage(snippet.unmarkIds, {}) }).catch(() => {}) }
+    const sn = await snippet.build(r, { select: a.select, name: a.name || 'block', file: outFile(a.out, safe(a.name || 'block'), '.mokt.html'),
+      credit: a.credit, viewport: v && (v.width || v), date: new Date(), states, stateDefs: [].concat(a.states || []) })
+    return { tabId: a.opened, path: sn.file, snippet: sn.id, size: r.size, kb: Math.round(sn.bytes / 1024), ...(sn.states && sn.states.length > 1 ? { states: sn.states } : {}),
+      ...(sn.notEmbedded && sn.notEmbedded.length ? { notEmbedded: sn.notEmbedded } : {}), ...(r.stats.skippedSheets?.length ? { skippedSheets: r.stats.skippedSheets } : {}) }
+  }
   const file = outFile(a.out, 'extract-' + safe(a.name || 'block'), '.html')
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, '<!doctype html>\n<html' + (r.htmlAttrs ? ' ' + r.htmlAttrs : '') + '><meta charset=utf-8><title>' + safe(a.name || 'block') + '</title>\n<!-- Mokt extract · ' + r.url + ' · ' + a.select + ' · ' + new Date().toISOString() + ' -->\n<style>\n' + r.css + '\n</style>\n<body' + (r.bodyAttrs ? ' ' + r.bodyAttrs : '') + '>\n<div class="mg-extract">' + r.html + '</div>\n')
@@ -872,7 +1208,13 @@ async function extractRun(C, a) {
   try { const h = await hotspotsFor(C, a.tab, { within: a.select }); if (h && h.total) { hot = h.text; fs.appendFileSync(file, '<!-- block hotspots:\n' + h.text.replace(/--/g, '—') + '\n-->\n') } } catch (_e) {  }
   let motion = null
   if (a.motion !== false) { try { const m = await C.call('/eval', { tab: a.tab, js: onPage(pageMotion, { within: REF(a.select) }) }); if (m && m.total) { motion = m.text; fs.appendFileSync(file, '<!-- block motion:\n' + m.text.replace(/--/g, '—') + '\n-->\n') } } catch (_e) {  } }
-  return Object.assign({ tabId: a.opened, path: file, css, size: r.size, bytes: { html: r.html.length, css: r.css.length } }, r.stats, hot ? { hotspots: hot } : {}, motion ? { motion } : {}, a.inline ? { html: r.html, cssText: r.css } : {})
+  return Object.assign({ tabId: a.opened, path: file, css, scroll: scroll.length ? 'scroll state available; add is-scrolled to the fixed element' : undefined, size: r.size, bytes: { html: r.html.length, css: r.css.length } }, r.stats, hot ? { hotspots: hot } : {}, motion ? { motion } : {}, a.inline ? { html: r.html, cssText: r.css } : {}, a.view === 'lean' ? leanOf(r, file, css) : {})
+}
+function leanOf(r, file, css) {
+  const v = lean.leanView(r.html, r.css, { file })
+  const full = r.html.length + r.css.length
+  return { view: 'lean — an overview to read, not HTML to paste; full files: ' + file + ', ' + css + (v.refs.length ? '. Refs: open the file to get the full asset (svg #N counts every <svg> in it)' : ''),
+    html: v.html, cssText: v.cssText, ...(v.refs.length ? { refs: v.refs } : {}), lighter: Math.round(100 * (full - v.html.length - v.cssText.length - v.refs.join('\n').length) / Math.max(full, 1)) + '% shorter than inline' }
 }
 async function doTry(C, a) {
   a = await aim(C, a)
@@ -915,9 +1257,26 @@ async function doTry(C, a) {
     if (a.reload !== false) await C.call('/eval', { tab: a.tab, js: 'location.reload(), true' }).catch(() => {})
   }
 }
+function keyOffClipboard() {
+  if (process.platform !== 'darwin') return false
+  try {
+    const key = fs.readFileSync(path.join(os.homedir(), '.mokt', 'bridge-key'), 'utf8').trim()
+    if (execFileSync('pbpaste', [], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() !== key) return false
+    execFileSync('pbcopy', [], { input: '', stdio: ['pipe', 'ignore', 'ignore'] }); return true
+  } catch (_e) { return false }
+}
+function newBridgeKey() {
+  const file = path.join(os.homedir(), '.mokt', 'bridge-key')
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(file, require('crypto').randomBytes(16).toString('hex') + '\n', { mode: 0o600 })
+  return 'new bridge key made; the old one no longer works (a running bridge switches within 2 s). '
+    + (keyToClipboard() ? 'The key is on the person\'s clipboard (value not shown). Tell the person: right-click the Mokt icon → Options → paste the key → Save.'
+      : 'Could not copy it — ask the person to open ~/.mokt/bridge-key and paste the key into Mokt Options. Do not read the key yourself')
+}
 function keyToClipboard() {
   const file = path.join(os.homedir(), '.mokt', 'bridge-key')
   let key; try { key = fs.readFileSync(file, 'utf8').trim() } catch (_e) { return false }
+  if (process.env.MOKT_CLIPBOARD === 'off') return false
   const tries = process.platform === 'darwin' ? [['pbcopy', []]] : process.platform === 'win32' ? [['clip', []]]
     : [['wl-copy', []], ['xclip', ['-selection', 'clipboard']], ['xsel', ['--clipboard', '--input']]]
   for (const [cmd, args] of tries) { try { execFileSync(cmd, args, { input: key, stdio: ['pipe', 'ignore', 'ignore'] }); return true } catch (_e) {  } }
@@ -925,6 +1284,7 @@ function keyToClipboard() {
 }
 async function doRestart(C, mode) {
   const now = diskVersion(), log2 = []
+  let say = null, keyPut = false
   if (mode) {
     const want = mode === 'bridge' ? 'bridge' : 'auto'
     let i = null; if (await C.alive()) { try { i = await C.call('/info') } catch (_e) {  } }
@@ -934,8 +1294,7 @@ async function doRestart(C, mode) {
     if (is !== want) {
       if (C.child) await C.stop()
       else if (await C.alive()) {
-        await fetch(C.base + '/stop', { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {})
-        for (let k = 0; k < 25 && await C.alive(); k++) await sleep(200)
+        await C.stopForeignMokt()
         if (await C.alive()) throw new Error('something on port ' + C.port + ' does not stop — close it and try again')
       }
       await C.ensure()
@@ -943,43 +1302,64 @@ async function doRestart(C, mode) {
     } else if (i && i.version && !i.version.includes('v' + now)) {
       const old = (/v[\d.]+/.exec(i.version) || [i.version])[0]
       const r = await doRestart(C)
-      return { ...r, steps: [(want === 'bridge' ? 'the bridge was running' : 'Mokt\'s own Chrome was running') + ' an old ir-capture ' + old + ' — updated to v' + now, ...r.steps] }
+      return { ...r, steps: [(want === 'bridge' ? 'the bridge was running' : 'Mokt\'s own Chrome was running') + ' an old ir-capture ' + old + (r.stale ? ' — restarted, but it is still not v' + now : ' — updated to v' + now), ...r.steps] }
     } else log2.push(want === 'bridge' ? 'the bridge is already running' : 'Mokt\'s own Chrome is already running')
     if (want === 'bridge') {
       let i2 = null; try { C.infoAt = 0; i2 = await C.info() } catch (_e) {  }
-      if (!(i2 && typeof i2.extension === 'string')) log2.push(keyToClipboard()
-        ? 'the bridge key is on the person\'s clipboard (value not shown). Tell the person: right-click the Mokt icon → Options → paste the key → Save. Do not read or paste the key yourself'
-        : 'could not put the key on the clipboard — ask the person to open Mokt Options and copy the key from ~/.mokt/bridge-key. Do not read the key yourself')
+      if (!(i2 && typeof i2.extension === 'string')) {
+        const put = keyPut = keyToClipboard()
+        const how = ' Put it as a separate last paragraph of your reply (a blank line before it, nothing after it), so it does not blend into the rest. No Mokt icon in their Chrome: ' + STORE + ' → Add to Chrome first. Then call tabs'
+        say = put ? 'Tell the person word for word, in their language: "Your key for Chrome is ready — I put it on your clipboard. Go back to Chrome, open the Mokt settings (right-click the Mokt icon → Options), press Continue, paste the key into the field that opens and press Save."' + how + '. If their settings page has no Continue button (an older extension): just paste the key into the key field and press Save'
+          : 'Tell the person word for word, in their language: "Go back to Chrome, open the Mokt settings (right-click the Mokt icon → Options), copy the key from the file ~/.mokt/bridge-key and paste it into the key field."' + how
+        log2.push(put ? 'bridge key put on the person\'s clipboard (value not shown). Do not read or paste the key yourself' : 'could not put the key on the clipboard. Do not read the key yourself')
+      }
     }
   } else if (C.child) { await C.stop(); await C.ensure(); log2.push('own ir-capture restarted') }
   else if (!(await C.alive())) { await C.ensure(); log2.push('nothing was on port ' + C.port + ' — ir-capture started') }
   else {
     let i = null; try { i = await C.call('/info') } catch (_e) {  }
-    let argv = i && i.argv, cwd = i && i.cwd, pid = i && i.pid
-    if (!argv) {
-      pid = execFileSync('lsof', ['-nP', '-iTCP:' + C.port, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).trim().split('\n')[0]
-      const cmd = execFileSync('ps', ['-o', 'args=', '-p', pid], { encoding: 'utf8' }).trim().split(/\s+/)
-      argv = cmd.slice(1)
-      try { cwd = execFileSync('lsof', ['-a', '-p', pid, '-d', 'cwd', '-Fn'], { encoding: 'utf8' }).split('\n').find((l) => l.startsWith('n')).slice(1) } catch (_e) { cwd = ROOT }
+    if (i && Array.isArray(i.argv)) {
+      const pid = i.pid, cwd = i.cwd || ROOT
+      const argv = i.argv.map((x) => /ir-capture\.js$/.test(x) ? path.join(__dirname, 'ir-capture.js') : x)
+      if (!i.argv.some((x) => /ir-capture\.js$/.test(x))) throw new Error('port ' + C.port + ' is not ir-capture')
+      await fetch(C.base + '/stop', { method: 'POST', headers: httpToken.headers(), redirect: 'error', signal: AbortSignal.timeout(3000) }).catch(() => {})
+      C.whoV = null
+      for (let k = 0; k < 25 && await C.alive(); k++) await sleep(200)
+      if (await C.alive() && pid) { try { process.kill(+pid) } catch (_e) {  } await sleep(500) }
+      const logFile = path.join(os.homedir(), '.mokt', 'bridge.log')
+      fs.mkdirSync(path.dirname(logFile), { recursive: true })
+      const fd = fs.openSync(logFile, 'a')
+      spawn(process.execPath, argv, { cwd, detached: true, stdio: ['ignore', fd, fd] }).unref()
+      for (let k = 0; k < 50 && !(await C.alive()); k++) await sleep(200)
+      if (!(await C.alive())) throw new Error('ir-capture did not start — see ' + logFile)
+      log2.push('ir-capture restarted: node ' + argv.join(' ') + ' (log ' + logFile + ')')
+    } else {
+      if (await C.who(true) === 'foreign') throw new Error('port ' + C.port + ' is taken by another program (not Mokt) — close it or set MOKT_PORT to a free port')
+      const pid = ownCapturePid(C.port)
+      if (!pid) throw new Error('an older Mokt on port ' + C.port + ' could not be stopped from here — the person stops that process (or quits the app that started it) and restarts their AI app')
+      try { process.kill(pid) } catch (_e) {  }
+      C.whoV = null
+      for (let k = 0; k < 25 && await C.alive(); k++) await sleep(200)
+      if (await C.alive()) throw new Error('the older Mokt on port ' + C.port + ' did not stop — the person closes it and restarts their AI app')
+      await C.ensure()
+      log2.push('an older ir-capture was stopped; the current one started' + (C.child ? '' : ' (not by this MCP)'))
     }
-    if (!argv.some((x) => /ir-capture\.js$/.test(x))) throw new Error('port ' + C.port + ' is not ir-capture: ' + argv.join(' '))
-    await fetch(C.base + '/stop', { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {})
-    for (let k = 0; k < 25 && await C.alive(); k++) await sleep(200)
-    if (await C.alive()) { process.kill(+pid); await sleep(500) }
-    const logFile = path.join(os.homedir(), '.mokt', 'bridge.log')
-    fs.mkdirSync(path.dirname(logFile), { recursive: true })
-    const fd = fs.openSync(logFile, 'a')
-    spawn(process.execPath, argv, { cwd, detached: true, stdio: ['ignore', fd, fd] }).unref()
-    for (let k = 0; k < 50 && !(await C.alive()); k++) await sleep(200)
-    if (!(await C.alive())) throw new Error('ir-capture did not start — see ' + logFile)
-    log2.push('ir-capture restarted: node ' + argv.join(' ') + ' (log ' + logFile + ')')
   }
   C.infoAt = 0
   let i = await C.info()
+  const unproven = (await C.who(true)) !== 'mokt'
+  const stale = unproven || !!(i && i.version && !i.version.includes('v' + now))
+  ircStuck = stale ? (i && i.version) || 'before 1.1.1' : null
+  if (stale) log2.push('⚠ still ir-capture ' + (i && i.version ? (/v[\d.]+/.exec(i.version) || [i.version])[0] : 'older than 1.1.1') + ' on port ' + C.port + ', not v' + now + ': it starts from an older Mokt install'
+    + (i && i.argv ? ' (' + i.argv.find((x) => /ir-capture\.js$/.test(x)) + ')' : '') + '. Ask the person to stop that process (or quit the app that started it) and restart their MCP client; calling restart again will not help')
   const ext = extDisk()
   if (i && i.mode === 'bridge') {
-    for (let k = 0; k < 45 && !(i && typeof i.extension === 'string'); k++) { await sleep(1000); C.infoAt = 0; i = await C.info() }
-    if (!(i && typeof i.extension === 'string')) log2.push('the extension did not connect to the bridge in 45 s — is the key in Mokt Options? Is Chrome open?')
+    const waitS = say ? 5 : 45
+    for (let k = 0; k < waitS && !(i && typeof i.extension === 'string'); k++) { await sleep(1000); C.infoAt = 0; i = await C.info() }
+    if (!(i && typeof i.extension === 'string') && say) log2.push('waiting for the person to paste the key: after they say it is done, call tabs. Not connected then — ask what their Mokt settings page shows')
+    else if (!(i && typeof i.extension === 'string')) log2.push('the extension did not connect in 45 s' + ' — ask the person what their Mokt settings page shows (right-click the Mokt icon → Options): the Mokt MCP switch at the bottom may be off (they turn it on), the key may be deleted or not saved yet (paste it again), or Chrome is closed. No Mokt icon at all: ' + STORE + ' → Add to Chrome')
+    if (i && typeof i.extension === 'string' && say) { say = null; log2.push('the extension connected by itself (it already had the key)' + (keyPut && keyOffClipboard() ? ', the key was taken off the clipboard again' : '') + ' — say nothing to the person about a key') }
+    if (!(i && typeof i.extension === 'string')) {  }
     else if (older(i.extension, ext)) {
       const was = i.extension
       try { await C.call('/reload'); log2.push('extension ' + was + ' is reloading') } catch (e) { log2.push('extension ' + was + ' did not reload by itself: chrome://extensions → Mokt → reload, once') }
@@ -994,38 +1374,14 @@ async function doRestart(C, mode) {
       else {
         extStuck = i && i.extension
         log2.push('extension is still ' + (i && i.extension) + ' after reload: Chrome loads it from the Chrome Web Store or another folder, so reloading cannot update it. It works as is — carry on; '
-          + 'the person updates it later (Chrome Web Store, or chrome://extensions → Load unpacked → ' + path.dirname(MANIFEST) + '). Do not call restart for this again')
+          + 'Chrome updates it from the Chrome Web Store by itself (or the person: chrome://extensions → Update). Do not call restart for this again')
       }
     } else log2.push('extension ' + i.extension + ' connected')
   }
   for (const n of [...told]) if (/перезапусти|restart|Обновить|reload/.test(n)) told.delete(n)
-  return { ok: true, steps: log2, ircapture: i && i.version, extension: i && i.extension, disk: now, extensionDisk: extDisk() }
+  return { ...(say ? { say } : {}), ok: !stale, stale: stale || undefined, steps: log2, ircapture: i && i.version, extension: i && i.extension, disk: now, extensionDisk: extDisk() }
 }
 
-const ANN = (title, readOnlyHint, destructiveHint, openWorldHint = true, idempotentHint = readOnlyHint) =>
-  ({ title, readOnlyHint, destructiveHint, idempotentHint, openWorldHint })
-const ANNOTATIONS = {
-  tabs: ANN('List tabs', true, false, false),
-  open: ANN('Open a page in a new tab', false, false),
-  close: ANN('Close Mokt\'s tab', false, false, false, true),
-  outline: ANN('Page structure', true, false),
-  scan: ANN('Scan a site', false, false),
-  page: ANN('Save the page as an HTML stand', false, false),
-  shot: ANN('PNG of a page or block', false, false),
-  eval: ANN('Run JavaScript on the page', false, true),
-  duo: ANN('Modal and background as separate PNGs', false, false),
-  hotspots: ANN('What reacts to hover and clicks', true, false),
-  act: ANN('Click, hover, type on the page', false, true),
-  probe: ANN('Try hovers and safe clicks', false, false),
-  freeze: ANN('Freeze or unfreeze the page', false, false, true, true),
-  spec: ANN('Measure elements', true, false),
-  compare: ANN('Compare a stand with the site', true, false),
-  extract: ANN('Copy a block with its CSS', false, false),
-  try: ANN('Try CSS on the live page', false, false),
-  restart: ANN('Restart Mokt\'s Chrome or the bridge', false, false, false),
-  run: ANN('Run a capture script over many pages', false, true),
-  similar: ANN('Find the same component in the person\'s code', true, false, false, true),
-}
 
 async function doSimilar(a) {
   if (!!a.dump === !!a.select) throw new Error('similar: pass exactly one of select (@N or a CSS selector on an open page) or dump (Mokt dump text)')
@@ -1042,9 +1398,10 @@ async function doSimilar(a) {
   if (!st.isDirectory()) return 'similar: not a folder: ' + dir
   const ptr = a.dump && similarLib.parsePointer(a.dump)
   if (ptr) {
+    const walk = ptr.items.length > 1 ? similarLib.walkDir(dir) : undefined
     return ptr.items.map((it, i) => {
       const fp = similarLib.pointerFingerprint(it), src = it.component && (it.component.name || it.component.file) ? Object.assign({ fw: 'dump', via: 'dump' }, it.component) : undefined
-      const r = similarLib.searchSimilar(dir, fp, { limit: a.limit, source: src })
+      const r = similarLib.searchSimilar(dir, fp, { limit: a.limit, source: src, walk })
       r.header = { page: ptr.header.page, title: ptr.header.title, element: it.element }
       return (ptr.items.length > 1 ? (i + 1) + ') ' : '') + similarLib.similarText(fp, r)
     }).join('\n\n')
@@ -1141,25 +1498,6 @@ async function doRun(a) {
   return { ok: !error && rows.every((r) => r.ok), error, result, tabId: a.keepTab ? own : undefined, rows, log: lines, failedAll: failed, sheet, files: files.length, s: Math.round((Date.now() - t0) / 1000) }
 }
 
-const CONFIRM = { type: 'boolean', description: 'Allow irreversible steps in this call.' }
-const STEPS_FULL = {
-  type: 'array',
-  description: 'Ordered steps, one per object. {"click":".sel" | "@12" | {"text":"Analytics","within":"main","role":"tab"}} ("input":"cdp" for real mouse, text ties list candidates as errors), '
-    + '{"submit":"form"}, {"hover":".sel"}, {"type":".sel","text":"…"} (real input replaces field text or inserts at editor caret, warns if rejected), {"key":"Enter" | "Control+a"} (real), '
-    + '{"wait":".sel" | 500}, {"scroll":".sel" | "end"}, {"expect":{"selector":"…","text":"…"}} (error on mismatch), {"idle":500} (network quiet), {"eval":"js"}, {"hide":".sel"}, '
-    + '{"freeze":true} (bridge, immediately after hover or click). @N from outline expires on reload. Multiple matches use first visible and report it.',
-  items: { type: 'object' },
-}
-const STEPS = { type: 'array', description: 'Run first, as in act.steps: [{"click":"@12"},{"hover":".sel"}]', items: { type: 'object' } }
-const TAB = { description: 'Tab id from tabs/open. Default: active tab.', anyOf: [{ type: 'string' }, { type: 'number' }] }
-const URL_P = { type: 'string', description: 'New tab unless tab is set' }
-const OUT_P = { type: 'string', description: 'File or folder; default ' + OUT.replace(os.homedir(), '~') }
-const GUEST = { type: 'boolean', description: 'Signed out, cookie-free Chrome' }
-const MOTION = { type: 'boolean', description: 'Default true: animation/transition duration, delay, easing, keyframes, target. false skips.' }
-const VIEWPORT = {
-  description: '{"width":1100,"height":900,"dpr":2} or widths [1000,1280]. Per-tab emulation. User window unchanged.',
-  anyOf: [{ type: 'object', properties: { width: { type: 'number' }, height: { type: 'number' }, dpr: { type: 'number' } } }, { type: 'array', items: {} }, { type: 'number' }],
-}
 async function actRun(C, a, viaBridge, size) {
   const tag = (k, js) => ({ eval: '(async () => ({ __act: ' + JSON.stringify(k) + ', v: await ' + js + ' }))()' })
   const mine0 = prepSteps(a.steps).map((x) => (x.eval || x.pause !== undefined ? x : Object.assign({}, x, { pause: 0 })))
@@ -1244,11 +1582,8 @@ async function actRun(C, a, viaBridge, size) {
   return res
 }
 
-const TOOLS = [
-  {
-    name: 'tabs',
-    description: 'List tabs, versions and mode (serve: Mokt Chrome, bridge: user\'s Chrome via extension).',
-    inputSchema: { type: 'object', properties: { guest: GUEST } },
+const HANDLERS = {
+  tabs: {
     run: async (a) => {
       const C = cap(a), tabs = await C.call('/tabs'), i = await C.info()
       const mode = (i && i.mode) || (C.child ? C.mode : '?')
@@ -1257,74 +1592,30 @@ const TOOLS = [
       return { text: compact({ port: C.port, mode, note, started: C.child ? 'MCP' : 'already on the port', ircapture: i && i.version, extension: i && i.extension, mcp: VERSION, out: OUT, tabs }) }
     },
   },
-  {
-    name: 'open',
-    description: 'Load URL in a new background tab by default. Wait for load. Returns tabId (pass as tab later; close with close) and hotspots. '
-      + 'tab reuses that tab, sameTab uses the active one. Sign-in: the person signs in in Mokt\'s browser.',
-    inputSchema: { type: 'object', properties: { url: { type: 'string' }, tab: TAB, sameTab: { type: 'boolean' }, foreground: { type: 'boolean', description: 'bridge: make it active' }, newWindow: { type: 'boolean', description: 'bridge: in its own background window' }, guest: GUEST }, required: ['url'] },
+  open: {
     run: async (a) => {
       const C = cap(a), t = await aim(C, a)
-      let hot = ''
-      try { const rec = await hotspotsFor(C, t.tab); hot = rec.total ? '\n' + hotHead(rec, 7) : '' } catch (_e) {  }
-      return { text: compact({ tabId: t.opened || t.tab, note: t.note }) + hot }
+      let hot = '', finalUrl = a.url
+      try { const rec = await hotspotsFor(C, t.tab); if (rec.url) finalUrl = rec.url; hot = rec.total ? '\n' + hotHead(rec, 7) : '' } catch (_e) {  }
+      let signin
+      try { if (await C.call('/eval', { tab: t.tab, js: SIGNIN_JS })) signin = (await C.isBridge()) ? 'this page asks to sign in: the person is not signed in here in their Chrome either — ask them to sign in, then go on. Never type or ask for passwords' : 'this page asks to sign in. Never type or ask for passwords. Tell the person in plain words: I can work in your own Chrome, where you are already signed in — add the Mokt extension (' + STORE + ') and I will help connect it; or sign in once in the Chrome window Mokt opened. Setup: restart {"mode":"bridge"}' } catch (_e) {  }
+      let mine = ''; try { mine = await alreadyYours(String(finalUrl || '')) } catch (_e) {  }
+      return { text: compact({ tabId: t.opened || t.tab, note: t.note, signin }) + (mine ? '\n' + mine : '') + hot }
     },
   },
-  {
-    name: 'close',
-    description: 'Close a tab from open (never the person\'s) and restore the previously active tab.',
-    inputSchema: { type: 'object', properties: { tab: TAB, guest: GUEST }, required: ['tab'] },
+  close: {
     run: async (a) => ({ text: compact(await cap(a).call('/close', { tab: a.tab, back: backOf.get(String(a.tab)) })) }),
   },
-  {
-    name: 'outline',
-    description: 'Inspect structure, states, triggers and motion. Repeated names include context when available. Use @N in steps until reload. visible: on screen only. covered: expand occluded controls.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        url: URL_P, tab: TAB, steps: STEPS, guest: GUEST,
-        select: { type: 'string', description: 'Only this block.' },
-        exclude: { description: 'Skip selector list or "chrome" (header, nav, aside, footer)', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
-        visible: { type: 'boolean' }, covered: { type: 'boolean' },
-        background: { type: 'boolean', description: 'Include page behind modal.' },
-        max: { type: 'number', description: 'Line limit, default 400.' },
-        selectors: { type: 'boolean', description: 'Print CSS selectors for buttons without unique text — for steps after a reload (page with url), where @N do not survive.' },
-        viewport: { type: 'object', description: 'Own Chrome: default 1440×900. Bridge: actual window.', properties: { width: { type: 'number' }, height: { type: 'number' } } },
-        full: { type: 'boolean', description: 'All hotspots and motion.' },
-        motion: MOTION,
-      },
-    },
+  outline: {
     run: async (a) => ({ text: await doOutline(cap(a), a) }),
   },
-  {
-    name: 'scan',
-    description: 'List popup, menu and modal triggers, open layers, buttons and selectors.',
-    inputSchema: { type: 'object', properties: { url: URL_P, tab: TAB, steps: STEPS, guest: GUEST } },
+  scan: {
     run: async (a) => { const C = cap(a), t = await aim(C, a); return { text: (t.opened ? 'tab ' + t.opened + '\n' : '') + scanText(await C.call('/scan', { tab: t.tab, steps: prepSteps(a.steps) })) } },
   },
-  {
-    name: 'page',
-    description: 'Save the current tab (omit url) or a URL as offline HTML with CSS, fonts and images, no site scripts. shots: several states per load. out: absolute path (relative counts from the server folder). Keep resources beside the file. Also writes hotspots, .motion.txt and .losses.json (what differs from the live page).',
-    inputSchema: {
-      type: 'object',
-      properties: { name: { type: 'string' }, url: { type: 'string' }, tab: TAB, reveal: { type: 'boolean', description: 'Default true: scroll to end and back for scroll reveals and lazy images. false captures as is.' }, steps: STEPS, viewport: VIEWPORT, guest: GUEST, shots: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, steps: STEPS }, required: ['name'] } }, assets: { type: 'string', enum: ['inline', 'files'], description: 'files: resources beside the HTML, smaller file' }, network: { type: 'boolean', description: 'log site requests to .network.json' }, motion: MOTION, out: OUT_P },
-      required: ['name'],
-    },
-    run: async (a) => ({ text: compact(await doPage(cap(a), a)) }),
+  page: {
+    run: async (a) => { const C = cap(a), r = await doPage(C, a); const yours = await copyNote(C, a, r); return { text: compact(yours ? Object.assign({ yours }, r) : r) } },
   },
-  {
-    name: 'shot',
-    description: 'Capture PNG for visual checks: window (default), full page, select a block or frame from + to together. Use CSS or @N.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string' }, url: URL_P, tab: TAB, steps: STEPS, viewport: VIEWPORT, guest: GUEST,
-        full: { type: 'boolean' }, select: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, padding: { type: 'number', description: 'px around the crop' },
-        hideFixed: { type: 'boolean', description: 'hide fixed elements outside the crop' }, hide: { type: 'array', items: { type: 'string' }, description: 'selectors to hide' }, rects: { type: 'object', description: '{"name":"sel"} returns block boxes' },
-        scale: { type: 'number', description: 'Density if viewport.dpr is unset' }, out: OUT_P,
-        look: { type: 'boolean', description: 'Default true: include PNG. false: file only.' },
-      },
-      required: ['name'],
-    },
+  shot: {
     run: async (a) => {
       const r = await doShot(cap(a), a), list = r.results || [r], images = [], note = []
       if (a.look !== false) for (const x of list) {
@@ -1335,12 +1626,7 @@ const TOOLS = [
       return { text: compact(r) + (note.length ? '\n' + note.join('\n') : ''), images }
     },
   },
-  {
-    name: 'eval',
-    description: 'Read tab data with JS as in DevTools (window, document, fetch, localStorage, sessionStorage); do not change the page unless asked. '
-      + 'Returns awaited value, undefined as null. In own-Chrome mode (serve) the tab has none of the person\'s sign-ins or saved data — see tabs. '
-      + 'Over 60,000 characters: saves raw result and returns path. Set out to your task folder.',
-    inputSchema: { type: 'object', properties: { js: { type: 'string' }, tab: TAB, guest: GUEST, out: OUT_P }, required: ['js'] },
+  eval: {
     run: async (a) => {
       const v = await doEval(cap(a), a), text = typeof v === 'string' ? v : JSON.stringify(v)
       if (text === undefined || text.length <= EVAL_INLINE) return { text: text === undefined ? 'null' : text }
@@ -1351,24 +1637,13 @@ const TOOLS = [
       return { text: 'result: ' + text.length.toLocaleString('en') + ' characters, saved as is to ' + file + (json ? ' (JSON — read it with JSON.parse once)' : '') + '\nstart: ' + text.slice(0, 1500) }
     },
   },
-  {
-    name: 'duo',
-    description: 'Bridge only. Split screen.png into background.png (block removed, dimming kept), background-clean.png, modal.png (transparent with shadow) '
-      + 'and block.png (box and radius crop, gaps filled with page color). layout.json: modal.box in screen CSS px, radii and inner buttons. viewport.dpr: 1–4.',
-    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N from outline' }, name: { type: 'string' }, tab: TAB, steps: STEPS, viewport: VIEWPORT, scale: { type: 'string', description: '1x–4x; when viewport.dpr is not given' }, out: OUT_P }, required: ['select', 'name'] },
+  duo: {
     run: async (a) => ({ text: compact(await doDuo(main, a)) }),
   },
-  {
-    name: 'hotspots',
-    description: 'Mouse hotspots with @N: :hover/:focus CSS reveals, non-button pointers, tooltips (title, data-tooltip), disclosures (aria-haspopup, aria-expanded). '
-      + 'Included in open, outline, page and extract. within limits to a block, styling adds color-only rules.',
-    inputSchema: { type: 'object', properties: { url: URL_P, tab: TAB, within: { type: 'string' }, styling: { type: 'boolean' }, max: { type: 'number' }, guest: GUEST } },
+  hotspots: {
     run: async (a) => { const C = cap(a), t = await aim(C, a), rec = await hotspotsFor(C, t.tab, a); return { text: (t.opened ? 'tab ' + t.opened + '\n' : '') + (rec.text || 'no hotspots') + (rec.probed && !a.within ? '\n' + rec.probed.join('\n') : '') + (rec.file ? '\nfile: ' + rec.file : '') } },
   },
-  {
-    name: 'act',
-    description: 'Click, hover or type, then report changes: new blocks (menus first, up to 3 with fresh @N), states, new URL. Nothing is undone. Waits for effects and loaders. Covered target: not clicked, overlay controls listed. look:true adds PNG.',
-    inputSchema: { type: 'object', properties: { tab: TAB, url: URL_P, steps: STEPS_FULL, confirm: CONFIRM, viewport: VIEWPORT, look: { type: 'boolean' }, guest: GUEST }, required: ['steps'] },
+  act: {
     run: async (a) => {
       const C = cap(a), viaBridge = await C.isBridge(), v = viewports(a, viaBridge)[0]
       const size = viaBridge || !v ? {} : { width: v.width, height: v.height }
@@ -1385,10 +1660,7 @@ const TOOLS = [
       }
     },
   },
-  {
-    name: 'probe',
-    description: 'Real mouse hover on each "hover reveals" hotspot (limit 12). Reports what appeared. click:true also tests disclosures (risky ones like sign out, delete, buy are skipped; reopened state is closed). shots:true saves each PNG.',
-    inputSchema: { type: 'object', properties: { url: URL_P, tab: TAB, limit: { type: 'number' }, click: { type: 'boolean' }, shots: { type: 'boolean' }, guest: GUEST, out: OUT_P } },
+  probe: {
     run: async (a) => {
       const C = cap(a)
       return keepScroll(C, a, async () => {
@@ -1398,66 +1670,38 @@ const TOOLS = [
       })
     },
   },
-  {
-    name: 'freeze',
-    description: 'Bridge only. Keep popups, tooltips and hover menus open. Block events and pause timers, rAF, animations and video. on:false releases. A setInterval started before the freeze is not stopped.',
-    inputSchema: { type: 'object', properties: { tab: TAB, on: { type: 'boolean' } } },
+  freeze: {
     run: async (a) => ({ text: compact(await main.call('/freeze', { tab: a.tab, on: a.on !== false })) }),
   },
-  {
-    name: 'spec',
-    description: 'Measure stand vs site at viewport size. One line per selector: box (x,y w×h), font (weight size/line-height family), color, background (hex colors), '
-      + 'padding, border, radius, flex/grid, gap, alignment, shadow, opacity, text. selectors: list or {name: selector}. props: extra CSS properties.',
-    inputSchema: { type: 'object', properties: { selectors: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'object' }] }, props: { type: 'array', items: { type: 'string' } }, url: URL_P, tab: TAB, steps: STEPS, viewport: VIEWPORT, guest: GUEST }, required: ['selectors'] },
+  spec: {
     run: async (a) => { const r = await doSpec(cap(a), a); return { text: (r.tabId ? 'tab ' + r.tabId + '\n' : '') + specText(r.spec) } },
   },
-  {
-    name: 'compare',
-    description: 'Compare site and local stand specs. a, b: {tab} or {url}. Different selectors: {name:["site","stand"]}. '
-      + 'Score first, worst 20 differences ("selector.property: site → stand"). tolerance: 0.5 px. Box size only unless positions:true adds coordinates. '
-      + 'shot: {select | from/to | full} saves both PNGs. pixels:true adds a diff PNG.',
-    inputSchema: { type: 'object', properties: { a: { type: 'object' }, b: { type: 'object' }, selectors: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'object' }] }, props: { type: 'array', items: { type: 'string' } }, viewport: VIEWPORT, tolerance: { type: 'number' }, positions: { type: 'boolean' }, shot: { type: 'object' }, pixels: { type: 'boolean' }, full: { type: 'boolean', description: 'all differences and measurements' }, guest: GUEST, out: OUT_P }, required: ['a', 'b', 'selectors'] },
-    run: async (a) => ({ text: compareText(await doCompare(cap(a), a), a.full) }),
+  compare: {
+    run: async (a) => {
+      if (a.transfer) { const r = await doTransfer(cap(a), a); return { text: a.full ? r.text + '\n' + JSON.stringify({ places: r.places, unchecked: r.unchecked, a: r.a, b: r.b }) : r.text } }
+      return { text: a.snippet ? await (a.tab ? snippetTransfer(cap(a), a) : snippetDiff(cap(a), a)) : compareText(await doCompare(cap(a), a), a.full) }
+    },
   },
-  {
-    name: 'extract',
-    description: 'Copy one block as editable HTML and matching CSS, including hover styles, fonts and animations. Asset URLs stay absolute. inline:true also returns both files.',
-    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N' }, name: { type: 'string' }, url: URL_P, tab: TAB, reveal: { type: 'boolean', description: 'Default true: scroll to end and back for scroll reveals and lazy images. false captures as is.' }, steps: STEPS, viewport: VIEWPORT, inline: { type: 'boolean' }, guest: GUEST, motion: MOTION, out: OUT_P }, required: ['select'] },
-    run: async (a) => ({ text: compact(await doExtract(cap(a), a)) }),
+  extract: {
+    run: async (a) => { const C = cap(a), r = await doExtract(C, a); const yours = await copyNote(C, a, r); return { text: compact(yours ? Object.assign({ yours }, r) : r) } },
   },
-  {
-    name: 'try',
-    description: 'Test stand CSS on the live page, capture PNG, restore CSS. css: text, cssFile: path. js — code (it cannot be undone — the page reloads after the shot, reload: false — keep it). '
-      + 'shot: {select | from/to | full} as in shot. before:true adds a before shot. CSS-only pairs use one command and frame with animations paused, retrying if the feed changes.',
-    inputSchema: { type: 'object', properties: { name: { type: 'string' }, url: URL_P, tab: TAB, steps: STEPS, confirm: CONFIRM, css: { type: 'string' }, cssFile: { type: 'string' }, js: { type: 'string' }, reload: { type: 'boolean' }, shot: { type: 'object' }, before: { type: 'boolean' }, viewport: VIEWPORT, guest: GUEST, out: OUT_P } },
+  try: {
     run: async (a) => ({ text: compact(await doTry(cap(a), a)) }),
   },
-  {
-    name: 'restart',
-    description: 'Restart ir-capture with unchanged port and options. Bridge also reloads a newer extension from disk. '
-      + 'Call it when a response has ⚠ "restart it" or "the extension in Chrome is …". The MCP server itself is not restarted this way.',
-    inputSchema: { type: 'object', properties: { guest: GUEST, mode: { type: 'string', enum: ['bridge', 'own'], description: '"bridge": user Chrome with sign-ins via extension. "own": separate Mokt Chrome.' } } },
-    run: async (a) => ({ text: compact(await doRestart(cap(a), a.mode)) }),
+  restart: {
+    run: async (a) => ({ text: a.newKey ? newBridgeKey() : compact(await doRestart(cap(a), a.mode)) }),
   },
-  {
-    name: 'run',
-    description: 'Batch similar pages after testing one manually. Async JS body, browser only (no require, files or network). Helpers: open(url) · click(text|sel|@N) · expect(text|{selector}) · wait(sel|ms) · steps([...]) · evaluate(fn) · outline() · page(name,{}) · shot(name,{}) · duo · rects · spec · compare · extract(sel) · hotspots() · probe · freeze · viewport({}) · useTab(id) · log · sleep(ms) · each(items, async (item,i) => ({...row})). click and steps take {confirm:true} for irreversible actions. Stops and timeouts return partial results.',
-    inputSchema: {
-      type: 'object',
-      properties: { code: { type: 'string' }, tab: TAB, viewport: VIEWPORT, guest: GUEST, keepTab: { type: 'boolean' }, timeout: { type: 'number', description: 'seconds, default 600' } },
-      required: ['code'],
-    },
+  run: {
     run: async (a) => ({ text: compact(await doRun(a)) }),
   },
-  {
-    name: 'similar',
-    description: 'Find this element\'s component in the person\'s code to reuse, not rebuild ("I have this somewhere", "use our component"). Element: select (@N/selector) or dump (Mokt dump or pointer).',
-    inputSchema: { type: 'object', properties: { dir: { type: 'string', description: 'Folder named, else your project' }, select: { type: 'string' }, dump: { type: 'string' }, tab: TAB, limit: { type: 'number' } } },
+  similar: {
     run: async (a) => ({ text: await doSimilar(a) }),
   },
-]
+}
+const TOOLS = catalog.TOOLS.map((t) => { if (!HANDLERS[t.name]) throw new Error('no handler: ' + t.name); return Object.assign({}, t, HANDLERS[t.name]) })
+for (const n of Object.keys(HANDLERS)) if (!catalog.TOOLS.some((t) => t.name === n)) throw new Error('not in the catalog: ' + n)
 
-const COPY = new Set(['open', 'close', 'tabs', 'outline', 'page', 'shot', 'compare', 'restart'])
+const COPY = catalog.COPY
 const available = toolset === 'copy' ? TOOLS.filter(t => COPY.has(t.name)) : TOOLS
 
 const send = (m) => process.stdout.write(JSON.stringify(m) + '\n')
@@ -1472,12 +1716,12 @@ async function onMessage(m) {
         serverInfo: { name: 'mokt', title: 'Mokt', version: VERSION, websiteUrl: 'https://mokt.dev/', icons: [{ src: 'https://mokt.dev/icon-512.png', mimeType: 'image/png', sizes: ['512x512'] }] },
         instructions: 'Mokt («Мокт»; speech-to-text may write "mocked", «мокед»; «мокни сайт») — a design tool: local copies and screenshots of pages '
           + 'the user opens, to review a site, compare it with a layout or build a stand for developers. Copies stay on this machine; Mokt publishes nothing. '
-          + 'A copy of a page — call page: its file is the finished copy, do not rebuild it with your own scripts. '
+          + 'An offline stand of a page — call page: its file is the stand, do not rebuild it with your own scripts. To learn how a page is built, outline is enough (and extract / act where listed). If only part of a request is possible, finish that part and say what is left. '
           + (toolset === 'copy'
             ? 'Copy set: tabs → open (pass its id as tab) → outline → page (HTML) / shot (PNG) → compare → close. guest:true — signed out. '
             : 'Order: tabs → open (pass its id as tab) → outline (structure, cheap; never read stand HTML in full) → page / shot (PNG) / duo. '
               + 'act — clicks and hovers; eval — read data; spec / compare — stand vs site; extract — a block with CSS; try — our CSS on the site; '
-              + 'run — many pages in one call; close — your tab; similar — this element\'s component in the person\'s code, reuse it before writing new; "restart it" in a reply — call restart. guest: true — signed out. '
+              + 'run — many pages in one call; close — your tab; similar — this element\'s component in the person\'s code, verify candidates before reuse; "restart it" in a reply — call restart. guest: true — signed out. '
               + 'Hotspots and motion timings come by themselves (open/outline — summary, extract — the block, page — files next to the stand): take them, do not guess; deeper — probe. ')
           + 'Bridge replies flag person actions since your last call. Results: ' + OUT + '. Figma import is done by the Figma extension or the Mokt Figma plugin.',
       })
@@ -1488,10 +1732,11 @@ async function onMessage(m) {
       if (!t) return fail(-32602, 'no such tool: ' + (m.params && m.params.name))
       if (!available.includes(t)) return fail(-32602, t.name + ' is not in the copy set. Restart Mokt with --toolset full (or without --toolset copy and MOKT_TOOLSET=copy).')
       if (NODE_PROBLEM) return reply({ content: [{ type: 'text', text: 'Error: ' + NODE_PROBLEM }], isError: true })
-      const a = (m.params && m.params.arguments) || {}
+      const fixed = fixArgs(t.inputSchema, (m.params && m.params.arguments) || {}), a = fixed.args
       let notes = []
-      if (!(t.name === 'similar' && a.dump)) try { notes = await staleNotes(cap(a)) } catch (_e) {  }
-      const head = notes.length ? '⚠ ' + notes.join('\n⚠ ') + '\n' : ''
+      if (!(t.name === 'similar' && a.dump) && t.name !== 'restart') try { notes = await staleNotes(cap(a)) } catch (_e) {  }
+      if (t.name === 'restart') notes = notes.filter((n) => !/extension is not connected/.test(n))
+      const head = (notes.length ? '⚠ ' + notes.join('\n⚠ ') + '\n' : '') + fixed.notes.map((x) => 'note: ' + x + '\n').join('')
       const ctx = { tabs: new Set(), lines: [], inj: [], multi: ['compare', 'run'].includes(t.name),
         ref: t.name === 'act' && Array.isArray(a.steps) && a.steps.some((s) => s?.click?.ref || [s?.click, s?.type, s?.hover, s?.scroll].some((v) => /^@\d+$/.test(v))) }
       if (['act', 'try', 'run'].includes(t.name)) ctx.guard = t.name === 'run' || a.confirm !== true
@@ -1502,7 +1747,8 @@ async function onMessage(m) {
       const prefix = () => (ctx.inj.length ? ctx.inj.join('\n') + '\n' : '') + (ctx.lines.length ? ctx.lines.join('\n') + '\n' + head : head)
       try {
         const r = await journalCall.run(ctx, () => t.run(a))
-        return reply({ content: [{ type: 'text', text: prefix() + r.text }].concat(r.images || []) })
+        let slow = ''; try { slow = await slowNote(t.name, a, ctx) } catch (_e) {  }
+        return reply({ content: [{ type: 'text', text: prefix() + r.text + (slow ? '\n' + slow : '') }].concat(r.images || []) })
       } catch (e) {
         if (ctx.stopped) return reply({ content: [{ type: 'text', text: prefix() + (ctx.opened ? 'tab ' + ctx.opened + '\n' : '') + ctx.stopped }] })
         const msg = (e && e.message) || (typeof e === 'string' ? e : '') || 'no message (' + ((e && e.name) || typeof e) + '): call again; if it repeats — restart'

@@ -1,8 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "Mokt",
-  "version": "1.0.0",
-  "description": "Companion to Mokt MCP: your AI agent works in your Chrome. Copy a site's code in a click, save any element as a sharp PNG.",
+  "name": "__MSG_name__",
+  "short_name": "Mokt",
+  "version": "1.0.1",
+  "default_locale": "en",
+  "description": "__MSG_desc__",
   "action": {
     "default_title": "Mokt (Alt+Shift+F)",
     "default_icon": {
@@ -31,7 +33,7 @@
   ],
   "options_ui": {
     "page": "options.html",
-    "open_in_tab": false
+    "open_in_tab": true
   },
   "host_permissions": [
     "<all_urls>"
@@ -41,19 +43,19 @@
       "suggested_key": {
         "default": "Alt+Shift+F"
       },
-      "description": "Open or close the Mokt panel"
+      "description": "__MSG_cmd_open__"
     },
     "freeze": {
       "suggested_key": {
         "default": "Alt+Shift+Z"
       },
-      "description": "Freeze the page (popups and tooltips stay open)"
+      "description": "__MSG_cmd_freeze__"
     },
     "shot": {
       "suggested_key": {
         "default": "Alt+Shift+S"
       },
-      "description": "Open the Mokt menu in Screenshot mode (PNG of an area)"
+      "description": "__MSG_cmd_shot__"
     }
   }
 }

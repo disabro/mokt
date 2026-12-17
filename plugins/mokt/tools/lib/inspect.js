@@ -10,35 +10,83 @@ function pageSpec(o) {
   const n = (v) => String(v).replace(/(-?\d+\.\d+)px/g, (m, x) => +(+x).toFixed(1) + 'px')
   const colors = (v) => n(String(v).replace(/rgba?\([^)]+\)/g, (c) => hex(c)))
   const four = (cs, p, suf = '') => { const v = ['Top', 'Right', 'Bottom', 'Left'].map((s) => cs[p + s + suf]); return n(v.every((x) => x === v[0]) ? v[0] : v.join(' ')) }
+  const short = (x) => x.id ? '#' + x.id : x.tagName.toLowerCase() + (x.classList[0] ? '.' + x.classList[0] : '')
+  function visOf(e) {
+    const out = []
+    const r = e.getBoundingClientRect()
+    if (!r.width || !r.height) return ''
+    let l = r.left, t = r.top, rt = r.right, b = r.bottom, by = null
+    for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const ps = getComputedStyle(p)
+      if (ps.position === 'fixed') break
+      const hid = (v) => v === 'hidden' || v === 'clip'
+      if (!hid(ps.overflowX) && !hid(ps.overflowY)) continue
+      const q = p.getBoundingClientRect()
+      const nl = hid(ps.overflowX) ? Math.max(l, q.left + p.clientLeft) : l, nr = hid(ps.overflowX) ? Math.min(rt, q.left + p.clientLeft + p.clientWidth) : rt
+      const nt = hid(ps.overflowY) ? Math.max(t, q.top + p.clientTop) : t, nb = hid(ps.overflowY) ? Math.min(b, q.top + p.clientTop + p.clientHeight) : b
+      if (nl > l + 1 || nr < rt - 1 || nt > t + 1 || nb < b - 1) by ||= p
+      l = nl; rt = nr; t = nt; b = nb
+    }
+    if (by) {
+      const cut = rt <= l || b <= t ? 'hidden' : [['top', t - r.top], ['bottom', r.bottom - b], ['left', l - r.left], ['right', r.right - rt]].filter(([, v]) => v > 1).map(([k, v]) => k + ' ' + Math.round(v) + 'px').join(', ')
+      out.push('clipped ' + cut + ' by ' + short(by))
+    }
+    const cs = getComputedStyle(e)
+    if ((cs.textOverflow === 'ellipsis' || !e.childElementCount) && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') && !/auto|scroll/.test(cs.overflowX + cs.overflowY)
+      && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)) out.push('content cut' + (cs.textOverflow === 'ellipsis' ? ' (ellipsis)' : ''))
+    if (!by || (rt > l && b > t)) {
+      const sx = scrollX, sy = scrollY
+      let q = e.getBoundingClientRect()
+      if (q.bottom < 0 || q.top > innerHeight || q.right < 0 || q.left > innerWidth) { e.scrollIntoView({ block: 'center', inline: 'center' }); q = e.getBoundingClientRect() }
+      let n = 0, other = null
+      for (const [x, y] of [[.5, .5], [.18, .18], [.82, .18], [.18, .82], [.82, .82]]) {
+        const px = q.left + x * q.width, py = q.top + y * q.height
+        if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) continue
+        const top = document.elementsFromPoint(px, py)[0]
+        if (!top || e.contains(top) || top.contains(e)) continue
+        n++; other ||= top
+      }
+      if (scrollX !== sx || scrollY !== sy) scrollTo(sx, sy)
+      if (n >= 3) out.push('covered by ' + short(other) + ' (' + n + '/5 points)')
+    }
+    return out.join('; ')
+  }
   const list = Array.isArray(o.selectors) ? o.selectors.map((s) => [s, s]) : Object.entries(o.selectors || {})
   const out = {}
   for (const [name, sel] of list) {
     let els = []
     try { els = [...document.querySelectorAll(sel)] } catch (e) { out[name] = { error: 'selector: ' + e.message }; continue }
+    const measure = (e) => {
+      const cs = getComputedStyle(e), r = e.getBoundingClientRect()
+      const rec = {}
+      if (els.length > 1) rec.n = els.length + (e !== els[0] ? ' (visible: #' + (els.indexOf(e) + 1) + ')' : '')
+      rec.box = Math.round(r.left + scrollX) + ',' + Math.round(r.top + scrollY) + ' ' + +r.width.toFixed(1) + '×' + +r.height.toFixed(1)
+      rec.font = cs.fontWeight + ' ' + n(cs.fontSize) + '/' + n(cs.lineHeight) + ' ' + cs.fontFamily.split(',')[0].replace(/["']/g, '').trim()
+      if (cs.letterSpacing !== 'normal') rec.ls = n(cs.letterSpacing)
+      if (cs.textTransform !== 'none') rec.case = cs.textTransform
+      rec.color = hex(cs.color)
+      const bg = hex(cs.backgroundColor) + (cs.backgroundImage !== 'none' ? ' + ' + colors(cs.backgroundImage).slice(0, 80) : '')
+      if (bg !== 'transparent') rec.bg = bg
+      const pad = four(cs, 'padding'); if (pad !== '0px') rec.pad = pad
+      const mar = four(cs, 'margin'); if (mar !== '0px') rec.margin = mar
+      const bw = four(cs, 'border', 'Width'); if (bw !== '0px') rec.border = bw + ' ' + cs.borderTopStyle + ' ' + hex(cs.borderTopColor)
+      if (cs.borderRadius !== '0px') rec.radius = n(cs.borderRadius)
+      if (/flex|grid/.test(cs.display)) rec.layout = cs.display + (cs.display.includes('flex') ? ' ' + cs.flexDirection : '') + ' gap ' + n(cs.rowGap) + (cs.columnGap !== cs.rowGap ? '/' + n(cs.columnGap) : '') + ' ' + cs.alignItems + '/' + cs.justifyContent
+      if (cs.opacity !== '1') rec.opacity = cs.opacity
+      if (!/^(start|left|-webkit-auto)$/.test(cs.textAlign) && (e.innerText || '').trim()) rec.align = cs.textAlign
+      if (o.vis && e.getAnimations && e.getAnimations().some((x) => x.playState !== 'finished' && x.playState !== 'idle')) rec.anim = '1'
+      if (cs.boxShadow !== 'none') rec.shadow = colors(cs.boxShadow)
+      if (cs.backdropFilter && cs.backdropFilter !== 'none') rec.backdrop = cs.backdropFilter
+      const t = (e.innerText || '').replace(/\s+/g, ' ').trim(); if (t) rec.text = t.slice(0, 40)
+      if (o.props) for (const p of o.props) rec[p] = colors(cs.getPropertyValue(p))
+      if (o.vis) { const v = visOf(e); if (v) rec.vis = v }
+      return rec
+    }
+    if (o.vis && els.length > 1) { els.slice(0, 12).forEach((x, i) => { const rr = measure(x); rr.n = String(els.length); out[name + '[' + (i + 1) + ']'] = rr }); continue }
     const seen = (x) => { const q = x.getBoundingClientRect(); return Math.max(0, Math.min(q.right, innerWidth) - Math.max(q.left, 0)) * Math.max(0, Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) }
-    const e = els.length > 1 ? els.reduce((p, q) => (seen(q) > seen(p) ? q : p)) : els[0]
+    const e = els.length > 1 ? els.map((x) => [x, seen(x)]).reduce((p, q) => (q[1] > p[1] ? q : p))[0] : els[0]
     if (!e) { out[name] = null; continue }
-    const cs = getComputedStyle(e), r = e.getBoundingClientRect()
-    const rec = {}
-    if (els.length > 1) rec.n = els.length + (e !== els[0] ? ' (visible: #' + (els.indexOf(e) + 1) + ')' : '')
-    rec.box = Math.round(r.left + scrollX) + ',' + Math.round(r.top + scrollY) + ' ' + +r.width.toFixed(1) + '×' + +r.height.toFixed(1)
-    rec.font = cs.fontWeight + ' ' + n(cs.fontSize) + '/' + n(cs.lineHeight) + ' ' + cs.fontFamily.split(',')[0].replace(/["']/g, '').trim()
-    if (cs.letterSpacing !== 'normal') rec.ls = n(cs.letterSpacing)
-    if (cs.textTransform !== 'none') rec.case = cs.textTransform
-    rec.color = hex(cs.color)
-    const bg = hex(cs.backgroundColor) + (cs.backgroundImage !== 'none' ? ' + ' + colors(cs.backgroundImage).slice(0, 80) : '')
-    if (bg !== 'transparent') rec.bg = bg
-    const pad = four(cs, 'padding'); if (pad !== '0px') rec.pad = pad
-    const mar = four(cs, 'margin'); if (mar !== '0px') rec.margin = mar
-    const bw = four(cs, 'border', 'Width'); if (bw !== '0px') rec.border = bw + ' ' + cs.borderTopStyle + ' ' + hex(cs.borderTopColor)
-    if (cs.borderRadius !== '0px') rec.radius = n(cs.borderRadius)
-    if (/flex|grid/.test(cs.display)) rec.layout = cs.display + (cs.display.includes('flex') ? ' ' + cs.flexDirection : '') + ' gap ' + n(cs.rowGap) + (cs.columnGap !== cs.rowGap ? '/' + n(cs.columnGap) : '') + ' ' + cs.alignItems + '/' + cs.justifyContent
-    if (cs.opacity !== '1') rec.opacity = cs.opacity
-    if (cs.boxShadow !== 'none') rec.shadow = colors(cs.boxShadow)
-    if (cs.backdropFilter && cs.backdropFilter !== 'none') rec.backdrop = cs.backdropFilter
-    const t = (e.innerText || '').replace(/\s+/g, ' ').trim(); if (t) rec.text = t.slice(0, 40)
-    if (o.props) for (const p of o.props) rec[p] = colors(cs.getPropertyValue(p))
-    out[name] = rec
+    out[name] = measure(e)
   }
   return out
 }

@@ -443,7 +443,7 @@ const exactType = (rel, pattern) => {
 }
 function searchSimilar(dir, fp, opt = {}) {
   const limit = Math.max(1, Math.min(20, +opt.limit || 5))
-  const { files, stat } = walkDir(dir)
+  const { files, stat } = opt.walk || walkDir(dir)
   if (readCache.dir !== dir) { readCache.dir = dir; readCache.entries = new Map(); readCache.signature = ''; readCache.tokens = null }
   const docs = [], fresh = new Map()
   let bytes = 0
@@ -610,7 +610,32 @@ function searchSimilar(dir, fp, opt = {}) {
     const dirs = docs.map((d) => (/^(.*?(?:^|\/)(?:showcase|demos?|zoo|playground|examples|catalog|storybook))(?:\/|$)/i.exec(d.rel) || [])[1]).filter(Boolean).sort((a, b) => a.length - b.length)
     if (dirs[0]) showcase = dirs[0] + '/'
   }
-  return { dir, files: docs.length, stat, code: N, tokens: tokens.size, i18n, feats, best, showcase, locales: docs.filter((d) => LOCALE.test(d.rel)).length, source, sourceFound: !!src }
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
+  const palette = fp.colors.filter((c) => !/^#(f{6}|0{6})$/i.test(c.hex)).slice(0, 3).map((c) => {
+    const exact = (tokens.get(c.hex) || [])[0]
+    if (exact) return { hex: c.hex, name: exact.name }
+    let near = null, best = 13
+    for (const [h, l] of tokens) { if (!/^#[0-9a-f]{6}$/.test(h)) continue; const a = rgb(c.hex), b = rgb(h), d = Math.max(...a.map((x, i) => Math.abs(x - b[i]))); if (d < best) { best = d; near = { name: l[0].name, hex: h } } }
+    return near ? { hex: c.hex, name: near.name, near: near.hex } : null
+  }).filter(Boolean)
+  if (best[0]) best[0].variants = variantsOf(best[0].main.text || '')
+  return { dir, files: docs.length, stat, code: N, tokens: tokens.size, palette, i18n, feats, best, showcase, locales: docs.filter((d) => LOCALE.test(d.rel)).length, source, sourceFound: !!src }
+}
+function variantsOf(text) {
+  const out = {}
+  const add = (k, vals) => { vals = [...new Set(vals)].filter((v) => v && v.length < 24); if (vals.length >= 2 && !out[k]) out[k] = vals.slice(0, 8) }
+  for (const m of text.matchAll(/\bvariants\s*:\s*\{/g)) {
+    let i = m.index + m[0].length, depth = 1, key = null, keyStart = -1
+    const top = []
+    for (; i < text.length && depth > 0 && i - m.index < 20000; i++) {
+      const ch = text[i]
+      if (ch === '{') { depth++; if (depth === 2) { const k = /([\w$]+|['"][^'"]+['"])\s*:\s*$/.exec(text.slice(Math.max(0, i - 60), i)); key = k && k[1].replace(/['"]/g, ''); keyStart = i } }
+      else if (ch === '}') { if (depth === 2 && key) { const body = text.slice(keyStart + 1, i); const inner = []; let d = 0, last = 0; for (let j = 0; j < body.length; j++) { if ('{[('.includes(body[j])) d++; else if ('}])'.includes(body[j])) d--; else if (body[j] === ',' && d === 0) { inner.push(body.slice(last, j)); last = j + 1 } } inner.push(body.slice(last)); top.push([key, inner.map((x) => (/^\s*([\w$-]+|['"][^'"]+['"])\s*:/.exec(x) || [])[1]).filter(Boolean).map((x) => x.replace(/['"]/g, ''))]); key = null } depth-- }
+    }
+    for (const [k, vals] of top) add(k, vals)
+  }
+  for (const m of text.matchAll(/\b(variant|size|color|intent|tone|kind|appearance|shape|type)\??\s*:\s*((?:['"][\w-]+['"]\s*\|\s*)+['"][\w-]+['"])/g)) add(m[1], [...m[2].matchAll(/['"]([\w-]+)['"]/g)].map((x) => x[1]))
+  return out
 }
 const sameFile = (file, rel) => { if (!file) return false; const f = String(file).replace(/\\/g, '/').replace(/[?#].*$/, ''); return f === rel || f.endsWith('/' + rel) || rel.endsWith('/' + f.replace(/^\.?\//, '')) || rel === f.replace(/^\.?\//, '') }
 function findSource(src, dir, groups, defs) {
@@ -647,7 +672,7 @@ function similarText(fp, r) {
   const s = r.source, h = r.header || {}
   const local = h.page && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[^/:]+\.localhost)(:\d+)?(\/|$)/i.test(h.page)
   const out = [summary(fp) + (s ? ' · ' + (s.via === 'dump' ? 'component' : s.fw) + (s.name ? ' ' + s.name : '') + (s.file ? ' (' + s.file + (s.line ? ':' + s.line : '') + ')' : '') + (r.sourceFound ? '' : ' — source unavailable') : '') + (local ? ' · from your local dev server' : '')]
-  if (r.best.length && r.best[0].confidence === 'weak') out.unshift('no confident match — likely not in this project')
+  if (r.best.length && r.best[0].confidence === 'weak') out.unshift('weak evidence — verify #1–3 before building a new component')
   if (h.element) out.push('on page: ' + h.element + (h.page ? ' · ' + h.page : ''))
   if (fp.texts.length) out.push('texts: ' + fp.texts.slice(0, 6).map((t) => '"' + t + '"').join(', ') + (fp.texts.length > 6 ? ' +' + (fp.texts.length - 6) : ''))
   if (r.i18n.keys.length) out.push('i18n: ' + r.i18n.keys.slice(0, 4).map((k) => k.key).join(', ') + (r.i18n.keys.length > 4 ? ' +' + (r.i18n.keys.length - 4) : ''))
@@ -669,8 +694,18 @@ function similarText(fp, r) {
       + (g.base.length ? ' · + base: ' + g.base.slice(0, 3).join(', ') : '')
       + (extra.length ? ' · + ' + extra.slice(0, 3).join(', ') : ''))
   })
+  if (r.palette && r.palette.length) out.push('tokens: ' + r.palette.map((t) => t.hex + (t.near ? ' ≈ ' : ' = ') + t.name + (t.near ? ' (' + t.near + ')' : '')).join(', '))
+  const vs = r.best[0].variants && Object.entries(r.best[0].variants)
+  if (vs && vs.length) out.push('variants of #1: ' + vs.slice(0, 4).map(([k, v]) => k + ' ' + v.join('|')).join(' · '))
+  const top = r.best[0], second = r.best[1]
+  if (top.confidence !== 'weak') {
+    const base = path.basename(top.main.rel).replace(/\.[^.]+$/, '')
+    const name = /^index$/i.test(base) ? path.basename(path.dirname(top.main.rel)) : base
+    const tie = second && second.confidence !== 'weak' && top.score - second.score < 0.05
+    out.push('next: verify ' + name + (tie ? ' and #2 (scores are close)' : ''))
+  }
   const story = r.best[0].story ? r.best[0] : null
-  out.push('verify: ' + (story ? 'open its story (' + story.story.rel + ')' : r.showcase ? 'open the kit\'s demo (' + r.showcase + ')' : 'render the candidate') + ' and compare it with the original; then reuse the component instead of rebuilding it.')
+  out.push('verify: ' + (story ? 'open its story (' + story.story.rel + ')' : r.showcase ? 'open the kit\'s demo (' + r.showcase + ')' : 'render the candidate') + ' and compare it with the original' + (top.confidence === 'weak' ? '; reuse it only if they match.' : '.'))
   return out.join('\n')
 }
 
@@ -721,4 +756,4 @@ function pointerFingerprint(it) {
   }
 }
 
-module.exports = { pageSimilarTree, parseDumpTree, fingerprint, searchSimilar, similarText, parsePointer, pointerFingerprint }
+module.exports = { variantsOf, walkDir, pageSimilarTree, parseDumpTree, fingerprint, searchSimilar, similarText, parsePointer, pointerFingerprint }

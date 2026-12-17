@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mokt",
-  "version": "1.1.0",
-  "description": "Lets your AI agent capture web pages with their styles, images and interactive states, and recreate them in your project. Runs locally: no server, no accounts, no telemetry.",
+  "version": "1.1.1",
+  "description": "A design tool for building interfaces with AI agents: shows what still differs from the design, finds the components you already have, polishes blocks without rebuilds, and brings in the real design of live pages. Runs locally.",
   "author": {
     "name": "Denis Zhelonkin",
     "url": "https://mokt.dev"
@@ -11,37 +11,36 @@
   "repository": "https://github.com/disabro/mokt",
   "license": "SEE LICENSE IN LICENSE",
   "keywords": [
-    "web",
     "design",
-    "html",
+    "design-review",
+    "components",
+    "ui",
     "css",
-    "screenshots",
-    "chrome",
-    "figma"
+    "chrome"
   ],
   "extensions": {
     "com.openai": {
       "onboardingSkill": "./skills/mokt/SKILL.md",
       "interface": {
         "displayName": "Mokt",
-        "shortDescription": "Recreate web pages locally",
-        "longDescription": "Mokt lets your agent study a web page the way a developer would and rebuild it in your project. It opens the page in a separate Chrome window on your computer, captures the page with its styles, fonts and images as a working HTML file, takes PNG screenshots of the page or a block at the width you need, records hover and click states, and compares your build with the original. Everything runs on your computer: Mokt has no server, no accounts and no telemetry. Results are saved to ~/Downloads/mokt. Needs Node.js 22 or newer and Google Chrome.",
+        "shortDescription": "A designer's eye for your AI",
+        "longDescription": "Mokt is a design tool for people who build interfaces with AI agents. It shows what still differs between your build and the design, worst first and numbered on a screenshot, and keeps the differences you mark as intended. It finds the component you already have in your code, with its colour tokens and variants, so the agent reuses it instead of writing a near-copy. It takes a block out as one HTML file to polish without rebuilding your app, then brings the changes back. And it captures the real design of a live page: styles, fonts, images, hovers, menus and pop-ups. Mokt runs on your computer in its own Chrome window: no server, no account, no telemetry.",
         "developerName": "Denis Zhelonkin",
         "category": "Developer Tools",
         "capabilities": [
-          "Capture a web page as a working HTML file",
-          "PNG screenshots of a page or a block",
-          "Hover and click states",
-          "Compare a build with the original page"
+          "Show what still differs from the design",
+          "Find components you already have",
+          "Polish a block without rebuilds",
+          "Capture a page with its real design and states"
         ],
         "websiteURL": "https://mokt.dev",
         "supportURL": "https://mokt.dev/support/",
         "privacyPolicyURL": "https://mokt.dev/privacy/",
         "termsOfServiceURL": "https://mokt.dev/terms/",
         "defaultPrompt": [
-          "Capture the pricing section of this page and rebuild it in my project",
-          "Take PNG screenshots of my landing at 375 and 1440 px",
-          "Compare my local build with the live page and list the differences"
+          "Compare my local build with the design and show me what is still wrong",
+          "Find this card in my project and reuse it instead of writing a new one",
+          "Copy the pricing section of this page into my project with its hover states"
         ],
         "brandColor": "#C4562E",
         "composerIcon": "./assets/icon.png",
