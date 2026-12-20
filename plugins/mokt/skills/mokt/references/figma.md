@@ -12,20 +12,21 @@ snapshots, PNG, states, freezing menus) is a different job: `sites.md`.
 
 | First line | What it is |
 |---|---|
-| `=== MOKT v4 · "layer name" ===` | The main dump: indented tree + `COMPONENTS` + `IDS`. Components appear as references, with only their differences from the master. |
+| `=== MOKT · "layer name" ===` | The main dump: indented tree + `COMPONENTS` + `IDS`. Components appear as references, with only their differences from the master. |
 | `=== MOKT TEXT · "layer name" ===` | Text only: container names and text layers. For reviewing copy. |
 
 A tree pasted without a header (lines like `FRAME "Card" [#1] 320×100` with properties under them)
 is a free-form dump; read it as v4.
 
-A dump with the line `Find the closest existing component to this one in my project with Mokt similar, …` above
-it is a request from the plugin's **Find in code** button: recipe 14 in `recipes.md`, without asking.
+A dump that starts with `Before new code, ask me if this component is already in my project …` comes from the
+plugin's checkbox: ask the person that question; search with `similar` only after a yes, in the folder they name
+(recipe 14 in `recipes.md`).
 
 ## Plugin UI
 
 One window, no buttons to start a dump: select one layer or several and the dump appears by itself;
-press **Copy** and hand the text to the agent; **Find in code** copies the same dump with a request on top:
-find this component in the agent's project. Above the field: the
+press **Copy** and hand the text to the agent; the checkbox **add prompt for searching similar components** puts
+a request on top: ask whether this component is already in the project and where, then search there. Above the field: the
 format switch **Full | Text only** (`MOKT TEXT`), then checkboxes **hidden layers**, **positions**,
 **effects**, **all icon variants**; switching any of them re-dumps. **Assets** downloads a zip with the icons, images and shapes of the last dump. The plugin never touches the clipboard on its own.
 
@@ -43,9 +44,9 @@ If icons or images matter, also press
 from manifest… → `manifest.json` of the Mokt plugin.
 
 **B. Figma → web.** The user asks to build, port or repeat the layout. → Read `dump-format.md`,
-section "Translation to CSS", and lay out from it. Inside the person's project ("add this here") call `similar` with
-the dump and the project folder first: if the component already exists, reuse it and pass props instead of writing
-new markup (recipe 14 in `recipes.md`). Rules you must not break:
+section "Translation to CSS", and lay out from it. Inside the person's project ("add this here") ask once whether
+such a component already exists and where; after a yes, `similar` with the dump in that folder, and reuse what it
+finds instead of writing new markup (recipe 14 in `recipes.md`). They asked to find it — search right away. Rules you must not break:
 
 - `@Reference` is one component. Do not copy its markup into every place; take the data from `Δ`.
 - Everything not listed in `Δ` is as in the master from `COMPONENTS`. Do not invent differences.

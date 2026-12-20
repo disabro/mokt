@@ -12,6 +12,7 @@ const { pageUseMark, pageUseDone } = require('./lib/svg-ids.js')
 const { pageScrollSave, pageScrollBack } = require('./lib/scroll.js')
 const { pageMotion } = require('./lib/motion.js')
 const scrollStyles = require('./lib/scroll-styles.js'), lean = require('./lib/lean.js')
+const SCROLL_NOTE = 'fixed header: its look on scroll not measured — scroll:true measures it (scrolls the page)'
 const httpToken = require('./lib/http-token.js')
 try { httpToken.ensure() } catch (_e) {  }
 const catalog = require('./lib/tool-catalog.js'), { ANNOTATIONS, CONFIRM, STEPS_FULL, STEPS, TAB, URL_P, OUT_P, GUEST, REVEAL, MOTION, VIEWPORT } = catalog
@@ -21,21 +22,7 @@ const transfer = require('./lib/transfer.js')
 const { COVERED, MISSED, pageCoverCheck, pageCoverReached } = require('./lib/cover.js')
 const similarLib = require('./lib/similar.js')
 const { alreadyYours, beforeCopy } = require('./lib/already-yours.js')
-const slowEdits = require('./lib/slow-edits.js').create()
 const { fixArgs } = require('./lib/aliases.js')
-const SLOW_TOOLS = new Set(['open', 'act', 'run', 'shot', 'spec', 'compare', 'outline'])
-async function slowNote(name, a, ctx) {
-  if (!SLOW_TOOLS.has(name) || a.snippet) return ''
-  const side = name === 'compare' ? a.b || {} : a
-  let url = side.url
-  const tab = side.tab != null ? side.tab : ctx.opened
-  if (!url && tab != null) url = await cap(a).call('/eval', { tab, js: 'location.href' }).catch(() => '')
-  if (!url) return ''
-  slowEdits.note(name, String(url), name === 'compare' ? {} : a)
-  if (name === 'open' || name === 'act' || name === 'run') return ''
-  const mine = await alreadyYours(String(url)).catch(() => '')
-  return slowEdits.offer(String(url), /this page is your project|\(your project: /.test(mine))
-}
 async function copyNote(C, a, r) {
   try {
     const url = a.url || (r && (r.url || (r.results && r.results[0] && r.results[0].url))) || (a.tab != null && await C.call('/eval', { tab: a.tab, js: 'location.href' }))
@@ -140,15 +127,7 @@ class Capture {
     if (body && body.tab !== undefined && body.tab !== null && isTabId(body.tab)) body = Object.assign({}, body, { tabId: body.tab, tab: undefined })
     const ctx = journalCall.getStore()
     if (ctx && this.infoV?.mode === 'bridge' && body && !['/info', '/stop', '/reload', '/open', '/journal'].includes(route)
-      && !(route === '/page' && body.url)) {
-      const key = body.tabId ?? body.tab ?? null
-      if (!ctx.tabs.has(key)) {
-        ctx.tabs.add(key)
-        const j = await this.call('/journal', { tab: body.tab, tabId: body.tabId }).catch(() => null)
-        if (j?.summary) ctx.lines.push((ctx.multi ? 'tab ' + j.id + ' · ' : '') + j.summary)
-        if (j?.stale && ctx.ref) ctx.lines.push('⚠ the page changed since you looked — check @N with outline')
-      }
-    }
+      && !(route === '/page' && body.url)) await this.journalOnce(body)
     await this.trust()
     const r = await fetch(this.base + route, route === '/tabs' ? { headers: httpToken.headers(), redirect: 'error', signal: AbortSignal.timeout(10000) }
       : { method: 'POST', headers: httpToken.headers(), body: JSON.stringify(body || {}), redirect: 'error', signal: AbortSignal.timeout(minutes * 60000) })
@@ -164,6 +143,18 @@ class Capture {
       throw new Error(message)
     }
     return v
+  }
+  async journalOnce(body) {
+    const ctx = journalCall.getStore()
+    if (!ctx || this.infoV?.mode !== 'bridge') return null
+    const key = body.tabId ?? body.tab ?? null
+    if (ctx.tabs.has(key)) return null
+    ctx.tabs.add(key)
+    const j = await this.call('/journal', { tab: body.tab, tabId: body.tabId }).catch(() => null)
+    if (j?.summary) ctx.lines.push((ctx.multi ? 'tab ' + j.id + ' · ' : '') + j.summary)
+    if (j?.stale && ctx.ref) ctx.lines.push('⚠ the page changed since you looked — check @N with outline')
+    handOver(j, ctx.lines)
+    return j
   }
   async info() {
     if (Date.now() - this.infoAt < 30000) return this.infoV
@@ -392,9 +383,35 @@ const IDLE_JS = (q, lim) => `(async (q, lim) => {
   let last = Date.now()
   const ob = new PerformanceObserver(() => { last = Date.now() }); ob.observe({ type: 'resource' })
   try { while (Date.now() - last < q && Date.now() - t0 < lim) await wait(100) } finally { ob.disconnect() }
+  if (Date.now() - last < q) return (window.__mgIdleMiss = { __idle: false, q, lim })
 })(${+q || 500}, ${+lim || 15000})`
 const REF = (v) => (typeof v === 'string' && /^@\d+$/.test(v) ? '[data-mg="' + v.slice(1) + '"]' : v)
 const wantsReveal = (a) => a.reveal !== false && !(a.steps || []).some((s) => s && (s.scroll === 'end' || s.reveal))
+function pageBlockReveal(sel) {
+  return (async () => {
+    const e = document.querySelector(sel); if (!e) return false
+    const el = moktScroller(null), win = el === document.scrollingElement || el === document.documentElement
+    const was = new Set(document.getAnimations ? document.getAnimations() : [])
+    const r = e.getBoundingClientRect(), base = win ? 0 : el.getBoundingClientRect().top
+    const top = el.scrollTop + r.top - base, bottom = top + r.height, h = el.clientHeight
+    for (let y = Math.max(0, top - h / 2); ; y += h * 0.8) {
+      el.scrollTo({ top: y, behavior: 'instant' }); await moktSleep(200)
+      if (y + h >= bottom || el.scrollTop < y - 1) break
+    }
+    for (const a of document.getAnimations ? document.getAnimations() : []) {
+      if (was.has(a)) continue
+      const t = a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming()
+      if (t && isFinite(t.endTime)) try { a.finish() } catch (_e) {  }
+    }
+    let last = Date.now()
+    const mo = new MutationObserver(() => { last = Date.now() })
+    mo.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['style', 'class'] })
+    const t0 = Date.now()
+    while (Date.now() - last < 300 && Date.now() - t0 < 2000) await moktSleep(100)
+    mo.disconnect()
+    return true
+  })()
+}
 const PAGE_JS = fs.readFileSync(path.join(ROOT, 'extension/src/page.js'), 'utf8')
 function guardStep(s, confirmed) {
   const spec = s.click || s.submit
@@ -475,6 +492,12 @@ const SHOT_PREP = (o) => `(async (o) => {
 })(${JSON.stringify(o)})`
 
 const backOf = new Map()
+function handOver(j, lines) {
+  if (!j?.summary || !backOf.has(String(j.id)) || handed.has(String(j.id))) return
+  handed.add(String(j.id))
+  if (lines) lines.push("the person used this tab — from now on Mokt treats it as theirs: no scrolling or cleanup unless you ask (reveal:true)")
+}
+const handed = new Set()
 async function aim(C, a) {
   if (!a.url) return a
   if (a.tab !== undefined || a.sameTab) { await C.call('/goto', { url: a.url, tab: a.tab }); return Object.assign({}, a, { url: undefined }) }
@@ -485,9 +508,18 @@ async function aim(C, a) {
     return Object.assign({}, a, { url: undefined, note: 'outdated ir-capture: the address was opened in the active tab — restart it (restart)' })
   }
   backOf.set(String(r.tabId), r.back)
+  await C.call('/journal', { tab: r.tabId }).catch(() => {})
   if (a.viewport && !Array.isArray(a.viewport)) tabViewport.set(String(r.tabId), a.viewport)
   return Object.assign({}, a, { url: undefined, tab: r.tabId, opened: r.tabId })
 }
+async function personTab(C, tab) {
+  if (!(await C.isBridge())) return false
+  if (tab === undefined || tab === null || !backOf.has(String(tab))) return true
+  await C.journalOnce(isTabId(tab) ? { tabId: tab } : { tab })
+  return handed.has(String(tab))
+}
+const POSITION_KEPT = "not scrolled: the person's tab — position kept, content that appears on scroll was not checked; reveal:true scrolls"
+const keepPosition = async (C, a) => a.reveal === undefined && !(a.url && (a.tab === undefined || a.tab === null)) && !(a.steps || []).some((s) => s && (s.scroll === 'end' || s.reveal)) && personTab(C, a.tab)
 
 const hotCache = new Map()
 const hotFile = (url) => {
@@ -512,30 +544,42 @@ async function probeTargets(C, tab, rec, o = {}) {
   const hovers = (rec.probe || []).filter((t) => t.kind === 'hover'), opens = o.click ? (rec.probe || []).filter((t) => t.kind === 'open') : []
   const head = opens.length ? Math.ceil(limit / 2) : limit
   const targets = hovers.slice(0, head).concat(opens, hovers.slice(head)).slice(0, limit), all = hovers.length + opens.length
+  const theirs = await personTab(C, tab)
+  let walked = 0, clickSent = false
   for (const t of targets) {
     if (t.kind === 'open' && (risky.test(t.name) || probeRisk.test(t.name))) { lines.push('skipped (risky click): ' + t.name + ' ' + t.ref); continue }
+    walked++
     try {
       await C.call('/eval', { tab, js: onPage(pageProbeRest, { sel: REF(t.ref) }) })
       await C.call('/steps', { tab, settle: false, steps: [{ hover: '#mg-probe-rest' }, { wait: 350 }] })
       await C.call('/eval', { tab, js: onPage(pageProbeMark) })
       const act = t.kind === 'open' ? { click: REF(t.ref) } : { hover: REF(t.ref) }
+      if (t.kind === 'open') clickSent = true
       await C.call('/steps', { tab, steps: prepSteps([act, { wait: 450 }]) })
       const d = await C.call('/eval', { tab, js: onPage(pageProbeDiff) })
       const verb = t.kind === 'open' ? 'click on ' : 'hover on '
       if (d.appeared && d.appeared.length) {
         let shot = null
-        if (o.shots) shot = (await doShot(C, { name: 'probe-' + t.ref.slice(1), tab, select: d.appeared[0].sel, padding: 12, steps: [act, { wait: 300 }], out: o.out })).path
-        lines.push(verb + t.name + ' ' + t.ref + ' → appeared: ' + d.appeared.map((x) => x.el + ' ' + x.size + (x.text ? ' «' + x.text + '»' : '')).join('; ') + (d.more ? ' … ' + d.more + ' more' : '') + (shot ? ' · ' + shot : ''))
+        let shotErr = ''
+        if (o.shots) try { shot = (await doShot(C, { name: 'probe-' + t.ref.slice(1), tab, select: d.appeared[0].sel, padding: 12, steps: t.kind === 'open' ? [] : [act, { wait: 300 }], out: o.out })).path } catch (e) { shotErr = String(e.message).slice(0, 100) }
+        lines.push(verb + t.name + ' ' + t.ref + ' → appeared: ' + d.appeared.map((x) => x.el + ' ' + x.size + (x.text ? ' «' + x.text + '»' : '')).join('; ') + (d.more ? ' … ' + d.more + ' more' : '') + (shot ? ' · ' + shot : '') + (shotErr ? ' · no PNG: ' + shotErr : ''))
         states.push({ ref: t.ref, kind: t.kind, appeared: d.appeared, shot })
       }
+      if (d.urlChanged && theirs) { lines.push('  ⚠ ' + verb + t.ref + ' changed the address to ' + d.urlChanged + " — stopped here: the person's tab, not taken back"); break }
       if (d.urlChanged) { lines.push('  ⚠ ' + verb + t.ref + ' changed the address to ' + d.urlChanged + ' — went back'); await C.call('/eval', { tab, js: 'history.back(), true' }); await sleep(1200) }
-      else if (t.kind === 'open') await C.call('/steps', { tab, steps: prepSteps([{ click: REF(t.ref) }, { wait: 300 }]) }).catch(() => {})
+      else if (t.kind === 'open' && theirs) { lines.push("  " + (d.appeared && d.appeared.length ? 'left open, walk' : 'walk') + " stopped after this click: the person's tab keeps its state — open the page in your own tab (open) to test every disclosure"); break }
+      else if (t.kind === 'open' && d.appeared && d.appeared.length) {
+        await C.call('/steps', { tab, steps: prepSteps([{ key: 'Escape' }, { wait: 300 }]) }).catch(() => {})
+        const still = await C.call('/eval', { tab, js: '(() => { const e = document.querySelector(' + JSON.stringify(d.appeared[0].sel) + '); return !!(e && e.checkVisibility && e.checkVisibility()) })()' }).catch(() => false)
+        if (still) lines.push('  still open after Escape: ' + t.ref + ' — left as is')
+      }
     } catch (e) { lines.push('failed: ' + t.name + ' ' + t.ref + ' — ' + String(e.message).slice(0, 120)) }
     if (journalCall.getStore()?.stopped) break
+    if (theirs && clickSent) { if (!/stopped/.test(lines[lines.length - 1] || '')) lines.push("  walk stopped after the click: the person's tab"); break }
   }
   await C.call('/eval', { tab, js: onPage(pageProbeDone) }).catch(() => {})
   if (journalCall.getStore()?.stopped) throw new Error(journalCall.getStore().stopped)
-  const n = targets.length + (all > targets.length ? ' of ' + all : '')
+  const n = walked + (all > walked ? ' of ' + all : '')
   rec.probed = lines.length ? ['what appears (walk over ' + n + ' points):', ...lines.map((l) => '  ' + l)] : ['walk over ' + n + ' points: nothing new appeared on hover']
   try { if (rec.file) fs.appendFileSync(rec.file, '\n' + rec.probed.join('\n') + '\n') } catch (_e) {  }
   return { lines: rec.probed, states }
@@ -566,7 +610,6 @@ async function lossCheck(C, a, tag, standPath, v) {
     const f = standPath.replace(/\.html?$/i, '') + '.losses.json'
     const rec = { url: a.liveUrl, stand: standPath, taken: new Date().toISOString(), window: { live: tag.window, stand: r.window }, height: tag.height, screens: tag.screens, checked: r.checked, found: r.issues.length, byCause: r.byCause, warning: r.warning, issues: r.issues }
     fs.writeFileSync(f, JSON.stringify(rec, null, 1) + '\n')
-    try { fs.mkdirSync(path.join(os.homedir(), '.mokt'), { recursive: true }); fs.appendFileSync(path.join(os.homedir(), '.mokt', 'losses.jsonl'), JSON.stringify({ taken: rec.taken, url: rec.url, stand: standPath, checked: rec.checked, found: rec.found, byCause: rec.byCause }) + '\n') } catch (_e) {  }
     try { const html = fs.readFileSync(standPath, 'utf8'); fs.writeFileSync(standPath, html.replace(/\sdata-mg-l="\w+"|\sdata-mokt-canvas="shot"/g, '')) } catch (_e) {  }
     return { checked: r.checked, found: r.issues.length, byCause: r.byCause, warning: r.warning, file: f, examples: r.issues.slice(0, 5).map((i) => i.el + (i.text ? ' «' + i.text + '»' : '') + ': ' + i.prop + ' ' + i.live + ' → ' + i.stand) }
   } finally { if (t.opened) await C.call('/close', { tab: t.opened, back: backOf.get(String(t.opened)) }).catch(() => {}) }
@@ -583,7 +626,8 @@ async function doOutline(C, a) {
   a = await aim(C, a)
   if (a.steps && a.steps.length) await C.call('/steps', Object.assign({ tab: a.tab, steps: prepSteps(a.steps) }, size))
   const js = '(async () => { ' + OUTLINE_JS + '\nconst text = irOutline(' + JSON.stringify({ select: REF(a.select), max: a.max, selectors: a.selectors, exclude: a.exclude, visible: a.visible, covered: a.covered, background: a.background }) + '); return { text, hasFixed: ' + scrollStyles.hasFixed + ' } })()'
-  const outlineResult = await C.call('/eval', Object.assign({ js, tab: a.tab }, size)); const text = String(outlineResult.text); const scroll = outlineResult.hasFixed ? scrollStyles.format(await scrollStyles.run(C, a.tab, { select: REF(a.select) }).catch(() => [])) : ''
+  const outlineResult = await C.call('/eval', Object.assign({ js, tab: a.tab }, size)); const text = String(outlineResult.text);
+  const scroll = !outlineResult.hasFixed ? '' : a.scroll === true ? scrollStyles.format(await scrollStyles.run(C, a.tab, { select: REF(a.select) }).catch(() => [])) : SCROLL_NOTE
   await injectCheck(C, a.tab, a.select)
   const modalOnly = /^modal "[^\n]* is open — showing only it/m.test(text)
   let hot = ''
@@ -630,12 +674,13 @@ async function pageShots(C, a, viaBridge, opened) {
   const base = outFile(a.out, '_src-' + safe(a.name), '.html')
   const results = []
   let revealed = null
-  if (wantsReveal(a) && a.tab && !a.shots) {
+  if (await keepPosition(C, a)) a = Object.assign({}, a, { reveal: false, revealKept: POSITION_KEPT })
+  else if (wantsReveal(a) && a.tab && !a.shots) {
     try { revealed = await C.call('/steps', { tab: a.tab, settle: false, steps: sizeStep(vs[0]).concat([{ reveal: true }]) }); a = Object.assign({}, a, { reveal: false }) }
     catch (_e) {  }
   }
   let tag = null, lossWhy = null
-  if (a.losses === false) lossWhy = null
+  if (a.losses === false) lossWhy = 'not checked: losses:false — what the stand lost is unknown'
   else if (a.shots) lossWhy = 'no check: in a shots series every capture has its own page state — the loss check runs only for page without shots (capture the state you need with a separate page with steps)'
   else if (many) lossWhy = 'no check: several widths — the check runs for one width only'
   else if (a.url && !opened) lossWhy = 'no check: the page was opened by url inside the command — open it with open, then page with tab'
@@ -688,15 +733,17 @@ async function pageShots(C, a, viaBridge, opened) {
   if (a.hotspots !== false && (!a.url || opened)) {
     try {
       const rec = await hotspotsFor(C, a.tab, { full: true })
-      const pr = rec.total ? await probeTargets(C, a.tab, rec, { limit: a.probeLimit }) : { lines: [] }
+      const walk = a.probe === true && rec.total
+      const pr = walk ? await probeTargets(C, a.tab, rec, { limit: a.probeLimit }) : { lines: [] }
       const first = all.find((x) => x.path)
-      if (first) { const f = first.path.replace(/\.html?$/i, '') + '.hotspots.txt'; fs.writeFileSync(f, (rec.url || '') + '\n\n' + rec.text + '\n\n' + pr.lines.join('\n') + '\n'); out.hotspots = { total: rec.total, file: f, found: pr.lines.length > 1 ? pr.lines.length - 1 : 0, head: rec.text.split('\n')[0] } }
+      if (first) { const f = first.path.replace(/\.html?$/i, '') + '.hotspots.txt'; fs.writeFileSync(f, (rec.url || '') + '\n\n' + rec.text + '\n\n' + pr.lines.join('\n') + '\n'); out.hotspots = { total: rec.total, file: f, head: rec.text.split('\n')[0] }; if (walk) out.hotspots.found = pr.lines.length > 1 ? pr.lines.length - 1 : 0; else if (rec.total) out.hotspots.walk = 'not run: probe:true here or the probe tool shows what appears on hover' }
     } catch (e) { out.hotspots = { error: String(e.message).slice(0, 120) } }
-  }
+  } else if (a.probe === true) out.hotspots = { skipped: 'probe:true not run: hotspots:false turns off the hover walk too' }
   if (tag && tag.spec && out.path && !out.blocked) {
     try { out.losses = await lossCheck(C, a, tag, out.path, vs[0]) } catch (e) { out.losses = { error: String(e.message).slice(0, 160) } }
   } else if (lossWhy) out.losses = { skipped: lossWhy }
   else if (tag && !tag.spec) out.losses = { skipped: 'no check: the page has no elements to mark' }
+  if (a.revealKept) out.reveal = a.revealKept
   if (opened) await C.call('/close', { tab: opened, back: backOf.get(String(opened)) }).catch(() => {})
   return out
 }
@@ -755,7 +802,7 @@ async function evalSized(C, a, js) {
   const v = viewports(a, viaBridge)[0]
   if (!viaBridge) {
     const r = await C.call('/steps', { tab: a.tab, settle: false, steps: sizeStep(v).concat(prepSteps(a.steps), [{ eval: '(async () => ({ __val: await ' + js + ' }))()' }]) })
-    const hit = (r.evals || []).filter((x) => x && '__val' in x).pop()
+    const hit = (r.evals || []).filter((x) => x && typeof x === 'object' && '__val' in x).pop()
     if (hit) return hit.__val
   }
   const prep = '(async () => ({ clip: { x: 0, y: 0, width: 1, height: 1 }, value: await ' + js + ' }))()'
@@ -852,14 +899,14 @@ function compareText(r, full) {
   if (r.map) {
     const lines = [r.map.text]
     if (full) for (const i of r.map.issues.slice(5)) lines.push('#' + i.id + ' ' + i.selector + ' — ' + i.prop + ' ' + i.stand + ' → ' + i.site)
-    lines.push(JSON.stringify({ a: r.a, b: r.b, issues: r.map.issues.map(({ id, selector, prop, site, stand, times, level, score }) => ({ id, selector, prop, stand, site, times, level, score })), accepted: r.map.accepted }))
+    lines.push(JSON.stringify({ a: r.a, b: r.b, issues: r.map.issues.map(({ id, selector, prop, site, stand, times }) => ({ id, selector, prop, stand, site, times })), accepted: r.map.accepted }))
     return lines.join('\n')
   }
-  const title = 'score ' + r.score + '/100 · ' + r.verdict
+  const n = r.diff.length, title = n ? n + ' difference' + (n === 1 ? '' : 's') + ' in ' + r.checked + ' checked' : r.checked ? 'no differences in ' + r.checked + ' checked' : 'nothing measured: no property found on either page'
   const meta = full || r.a.tabId || r.b.tabId || r.a.shot || r.b.shot
   const un = r.unchecked || []
   const lines = [title + (r.summary ? ' — ' + r.summary : '') + (un.length ? ' · ' + un.length + ' unchecked' : '')]
-  if (un.length) lines.push('unchecked: ' + un.slice(0, 6).join(', ') + (un.length > 6 ? ' +' + (un.length - 6) : '') + ' — on neither page; the score covers the rest only')
+  if (un.length) lines.push('unchecked: ' + un.slice(0, 6).join(', ') + (un.length > 6 ? ' +' + (un.length - 6) : '') + ' — on neither page; not checked')
   const shown = full ? r.diff : r.diff.slice(0, 20)
   lines.push(...shown)
   if (shown.length < r.diff.length) lines.push('… ' + (r.diff.length - shown.length) + ' more (full: true — all)')
@@ -1138,8 +1185,7 @@ async function doCompare(C, a) {
       + (auto.ambiguous.length ? ' · unchecked ' + auto.ambiguous.length + ' (no sure pair: ' + auto.ambiguous.slice(0, 3).map((n) => n.role + (n.name ? ' «' + n.name.slice(0, 24) + '»' : '')).join(', ') + (auto.ambiguous.length > 3 ? '…' : '') + ')' : '')
       + (auto.partial ? ' · page too big: checked the first ' + Math.max(...auto.nodes) + ' elements — narrow with select' : '')
       + (skippedN ? ' · NOT measured ' + skippedN + ' (' + [sk.pairs && sk.pairs + ' pairs', sk.missing && sk.missing + ' only on the site', sk.extra && sk.extra + ' only on the stand'].filter(Boolean).join(', ') + ', over the limit) — narrow with select' : '') : ''
-    let mapText = compareMap.text(result, shown, memo, file, view, accInfo)
-    if (skippedN || (auto && auto.partial)) mapText = mapText.replace(/^(\d+\/100 · )(\w+)/, '$1$2 in the measured part only')
+    const mapText = compareMap.text(result, shown, memo, file, view, accInfo)
     map = { text: (autoLine ? autoLine + '\n' : '') + mapText, issues: shown, accepted: ranked.accepted.length ? ranked.accepted.map((i) => i.id) : undefined, file }
   }
   return { ...result, pixels, map, a: { tabId: A.tabId, shot: A.shot }, b: { tabId: B.tabId, shot: B.shot }, aSpec: a.full ? A.spec : undefined, bSpec: a.full ? B.spec : undefined }
@@ -1162,8 +1208,12 @@ async function extractRun(C, a) {
   if (a.view === 'lean' && a.snippet) throw new Error('extract: view:"lean" does not apply to snippet:true — the snippet is one file to open or hand off')
   if (a.view !== undefined && a.view !== 'lean') throw new Error('extract: view can only be "lean"')
   a = await aim(C, a)
-  const scroll = await scrollStyles.run(C, a.tab, { select: REF(a.select) }).catch(() => [])
-  const first = wantsReveal(a) ? Object.assign({}, a, { steps: [{ reveal: true }].concat(a.steps || []) }) : a
+  const scroll = a.scroll === true ? await scrollStyles.run(C, a.tab, { select: REF(a.select) }).catch(() => []) : []
+  const fixedBlock = a.scroll === true ? false : await C.call('/eval', { tab: a.tab, js: '(() => { for (let e = document.querySelector(' + JSON.stringify(REF(a.select)) + '); e && e !== document.body; e = e.parentElement) if (/^(fixed|sticky)$/.test(getComputedStyle(e).position)) return true; return false })()' }).catch(() => false)
+  let first = a
+  if (await keepPosition(C, a)) a = first = Object.assign({}, a, { reveal: false, revealKept: POSITION_KEPT })
+  else if (a.reveal === true) first = Object.assign({}, a, { steps: [{ reveal: true }].concat(a.steps || []) })
+  else if (wantsReveal(a)) first = Object.assign({}, a, { reveal: false, steps: [{ eval: '(() => { ' + PAGE_JS + '\nreturn ' + onPage(pageBlockReveal, REF(a.select)) + ' })()' }].concat(a.steps || []) })
   const canvases = await canvasFrames(C, a)
   if (a.snippet) await C.call('/eval', { tab: a.tab, js: onPage(snippet.markIds, { select: REF(a.select) }) })
   let extraSheets
@@ -1175,7 +1225,7 @@ async function extractRun(C, a) {
       try { const res = await fetch(href, { signal: AbortSignal.timeout(15000) }); if (res.ok) extra.push({ href, text: await res.text() }) } catch (_e) {  }
       if (extra.reduce((n, x) => n + x.text.length, 0) > 8e6) break
     }
-    if (extra.length) { extraSheets = extra; r = await evalSized(C, a, onPage(pageExtract, { select: REF(a.select), extra, canvases })) }
+    if (extra.length) { extraSheets = extra; r = await evalSized(C, Object.assign({}, a, { steps: undefined }), onPage(pageExtract, { select: REF(a.select), extra, canvases })) }
   }
   await injectCheck(C, a.tab, a.select)
   const scrolledCss = scrollStyles.css(scroll); if (scrolledCss) r.css += '\n\n' + scrolledCss
@@ -1196,7 +1246,7 @@ async function extractRun(C, a) {
     } finally { await C.call('/eval', { tab: a.tab, js: onPage(snippet.unmarkIds, {}) }).catch(() => {}) }
     const sn = await snippet.build(r, { select: a.select, name: a.name || 'block', file: outFile(a.out, safe(a.name || 'block'), '.mokt.html'),
       credit: a.credit, viewport: v && (v.width || v), date: new Date(), states, stateDefs: [].concat(a.states || []) })
-    return { tabId: a.opened, path: sn.file, snippet: sn.id, size: r.size, kb: Math.round(sn.bytes / 1024), ...(sn.states && sn.states.length > 1 ? { states: sn.states } : {}),
+    return { tabId: a.opened, path: sn.file, snippet: sn.id, size: r.size, kb: Math.round(sn.bytes / 1024), ...(a.revealKept ? { reveal: a.revealKept } : {}), ...(sn.states && sn.states.length > 1 ? { states: sn.states } : {}),
       ...(sn.notEmbedded && sn.notEmbedded.length ? { notEmbedded: sn.notEmbedded } : {}), ...(r.stats.skippedSheets?.length ? { skippedSheets: r.stats.skippedSheets } : {}) }
   }
   const file = outFile(a.out, 'extract-' + safe(a.name || 'block'), '.html')
@@ -1208,7 +1258,7 @@ async function extractRun(C, a) {
   try { const h = await hotspotsFor(C, a.tab, { within: a.select }); if (h && h.total) { hot = h.text; fs.appendFileSync(file, '<!-- block hotspots:\n' + h.text.replace(/--/g, '—') + '\n-->\n') } } catch (_e) {  }
   let motion = null
   if (a.motion !== false) { try { const m = await C.call('/eval', { tab: a.tab, js: onPage(pageMotion, { within: REF(a.select) }) }); if (m && m.total) { motion = m.text; fs.appendFileSync(file, '<!-- block motion:\n' + m.text.replace(/--/g, '—') + '\n-->\n') } } catch (_e) {  } }
-  return Object.assign({ tabId: a.opened, path: file, css, scroll: scroll.length ? 'scroll state available; add is-scrolled to the fixed element' : undefined, size: r.size, bytes: { html: r.html.length, css: r.css.length } }, r.stats, hot ? { hotspots: hot } : {}, motion ? { motion } : {}, a.inline ? { html: r.html, cssText: r.css } : {}, a.view === 'lean' ? leanOf(r, file, css) : {})
+  return Object.assign({ tabId: a.opened, path: file, css, scroll: scroll.length ? 'scroll state available; add is-scrolled to the fixed element' : fixedBlock === true ? 'fixed block: its look on scroll not measured — scroll:true measures it (scrolls the page)' : undefined, size: r.size, reveal: a.revealKept, bytes: { html: r.html.length, css: r.css.length } }, r.stats, hot ? { hotspots: hot } : {}, motion ? { motion } : {}, a.inline ? { html: r.html, cssText: r.css } : {}, a.view === 'lean' ? leanOf(r, file, css) : {})
 }
 function leanOf(r, file, css) {
   const v = lean.leanView(r.html, r.css, { file })
@@ -1409,7 +1459,7 @@ async function doSimilar(a) {
   let tree, tabNote = ''
   if (a.dump) {
     tree = similarLib.parseDumpTree(a.dump)
-    if (!tree) return 'similar: no nodes in the dump — pass the whole text from "=== MOKT v4" (or "Mokt pointer") on.'
+    if (!tree) return 'similar: no nodes in the dump — pass the whole text from "=== MOKT" (or "Mokt pointer") on.'
   } else {
     const C = cap(a), t = await aim(C, a)
     if (t.opened) tabNote = 'tab ' + t.opened + '\n'
@@ -1428,36 +1478,64 @@ async function doRun(a) {
   const lines = [], files = [], rows = [], reports = []
   let tab = a.tab, vp = a.viewport, own = null
   const touched = new Set()
+  const bridgeRun = (await C.info().catch(() => null))?.mode === 'bridge'
+  let personStop = null
+  const journalNow = async () => {
+    if (!bridgeRun) return null
+    const j = await C.call('/journal', { tab }).catch(() => null)
+    if (j?.summary) ctx.lines.push((ctx.multi ? 'tab ' + j.id + ' · ' : '') + j.summary)
+    if (j) ctx.tabs.add(tab === undefined ? null : tab)
+    handOver(j, ctx.lines)
+    return j
+  }
+  await journalNow()
+  const personCheck = async () => {
+    const j = await journalNow()
+    if (j?.summary && /person (clicked|typed|submitted|pressed)/.test(j.summary)) {
+      personStop = 'stopped: the person is using this tab (see above); the next step was not sent. Ask them before going on'
+      throw new Error(personStop)
+    }
+  }
+  const acting = async (o) => { if (o && ((o.steps && o.steps.length) || o.click)) await personCheck() }
+  const warn = (r) => { for (const x of [].concat(r && r.results || r || [])) if (x && typeof x.reveal === 'string') { const l = '⚠ ' + (x.path ? path.basename(x.path) + ': ' : '') + x.reveal; if (!lines.includes(l)) lines.push(l) } }
   const left = () => {
     if (ctx.stopped) throw new Error(ctx.stopped)
+    if (personStop) throw new Error(personStop)
     if (Date.now() - t0 > lim) throw new Error('time is up (' + (lim / 1000) + ' s)')
   }
   const opt = (o) => Object.assign({ tab }, vp !== undefined ? { viewport: vp } : {}, o || {})
+  const idleNote = async (r, list) => {
+    if (!(list || []).some((x) => x && x.idle !== undefined)) return r
+    const x = await C.call('/eval', { tab, js: '(() => { const v = window.__mgIdleMiss; delete window.__mgIdleMiss; return v || null })()' }).catch(() => null)
+    if (x && x.__idle === false) lines.push('⚠ idle: ' + x.q + ' ms of network quiet not reached within ' + x.lim + ' ms')
+    return r
+  }
   const api = {
     open: async (url, o = {}) => {
-      left()
+      left(); if (tab !== undefined) await personCheck()
       const t = await aim(C, { url, tab })
       if (t.opened) own = tab = t.opened
-      return C.call('/steps', { tab, steps: prepSteps([].concat(o.steps || [], o.idle === false ? [] : [{ idle: o.idle || 500 }])) })
+      const list = [].concat(o.steps || [], o.idle === false ? [] : [{ idle: o.idle || 500 }])
+      return idleNote(await C.call('/steps', { tab, steps: prepSteps(list) }), list)
     },
     spec: async (selectors, o = {}) => { left(); return (await doSpec(C, Object.assign({ tab, selectors }, vp !== undefined ? { viewport: vp } : {}, o))).spec },
     compare: async (o) => { left(); return doCompare(C, { viewport: vp, ...o }) },
-    extract: async (select, o = {}) => { left(); const r = await doExtract(C, Object.assign({ tab, select }, o)); files.push(r.path); return r },
-    steps: async (list, o = {}) => { left(); return C.call('/steps', { tab, steps: prepSteps(list, o.confirm) }) },
-    click: async (target, o = {}) => { left(); const c = typeof target === 'string' && !/^[@.#\[]|^[a-z]+[.#\[:]/i.test(target) && !o.selector ? { text: target, within: o.within, role: o.role, nth: o.nth } : target
+    extract: async (select, o = {}) => { left(); await acting(o); const r = await doExtract(C, Object.assign({ tab, select }, o)); files.push(r.path); warn(r); return r },
+    steps: async (list, o = {}) => { left(); await personCheck(); return idleNote(await C.call('/steps', { tab, steps: prepSteps(list, o.confirm) }), list) },
+    click: async (target, o = {}) => { left(); await personCheck(); const c = typeof target === 'string' && !/^[@.#\[]|^[a-z]+[.#\[:]/i.test(target) && !o.selector ? { text: target, within: o.within, role: o.role, nth: o.nth } : target
       return C.call('/steps', { tab, steps: prepSteps([Object.assign({ click: c }, o.cdp ? { input: 'cdp' } : {})].concat(o.expect ? [{ expect: typeof o.expect === 'string' ? { text: o.expect } : o.expect }] : [], o.idle ? [{ idle: o.idle }] : []), o.confirm) }) },
     expect: async (spec) => { left(); return C.call('/steps', { tab, steps: [{ expect: typeof spec === 'string' ? { text: spec } : spec }] }) },
     wait: async (x) => { left(); return C.call('/steps', { tab, steps: [{ wait: typeof x === 'string' ? REF(x) : x }] }) },
-    idle: async (ms) => { left(); return C.call('/steps', { tab, steps: prepSteps([{ idle: ms || 500 }]) }) },
-    evaluate: async (fn, ...args) => { left(); return C.call('/eval', { tab, js: typeof fn === 'function' ? '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')' : String(fn) }) },
-    outline: async (o = {}) => { left(); return doOutline(C, opt(o)) },
-    page: async (name, o = {}) => { left(); const r = await doPage(C, opt(Object.assign({ name }, o))); for (const x of [].concat(r.results || r).flatMap((y) => y.shots || [y])) { reports.push(x); if (x.path) files.push(x.path) } return r },
-    shot: async (name, o = {}) => { left(); const r = await doShot(C, opt(Object.assign({ name }, o))); for (const x of [].concat(r.results || r)) files.push(x.path); return r },
-    duo: async (select, o = {}) => { left(); const r = await doDuo(C, opt(Object.assign({ select, name: o.name || 'duo' }, o))); for (const x of [].concat(r.results || r)) if (x.dir) files.push(path.join(x.dir, 'block.png'), path.join(x.dir, 'screen.png')); return r },
+    idle: async (ms) => { left(); const list = [{ idle: ms || 500 }]; return idleNote(await C.call('/steps', { tab, steps: prepSteps(list) }), list) },
+    evaluate: async (fn, ...args) => { left(); await personCheck(); return C.call('/eval', { tab, js: typeof fn === 'function' ? '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')' : String(fn) }) },
+    outline: async (o = {}) => { left(); await acting(o); return doOutline(C, opt(o)) },
+    page: async (name, o = {}) => { left(); await acting(o); const r = await doPage(C, opt(Object.assign({ name }, o))); warn(r); for (const x of [].concat(r.results || r).flatMap((y) => y.shots || [y])) { reports.push(x); if (x.path) files.push(x.path) } return r },
+    shot: async (name, o = {}) => { left(); await acting(o); const r = await doShot(C, opt(Object.assign({ name }, o))); for (const x of [].concat(r.results || r)) files.push(x.path); return r },
+    duo: async (select, o = {}) => { left(); await acting(o); const r = await doDuo(C, opt(Object.assign({ select, name: o.name || 'duo' }, o))); for (const x of [].concat(r.results || r)) if (x.dir) files.push(path.join(x.dir, 'block.png'), path.join(x.dir, 'screen.png')); return r },
     rects: async (map) => { left(); return C.call('/eval', { tab, js: '(' + ((m) => Object.fromEntries(Object.entries(m).map(([k, s]) => { const e = document.querySelector(s); if (!e) return [k, null]; const b = e.getBoundingClientRect(); return [k, { x: Math.round(b.left + scrollX), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), radius: getComputedStyle(e).borderRadius }] }))).toString() + ')(' + JSON.stringify(Object.fromEntries(Object.entries(map).map(([k, s]) => [k, REF(s)]))) + ')' }) },
-    freeze: async (on = true) => { left(); touched.add(tab); return C.call('/freeze', { tab, on }) },
+    freeze: async (on = true) => { left(); await personCheck(); touched.add(tab); return C.call('/freeze', { tab, on }) },
     hotspots: async (o = {}) => { left(); return (await hotspotsFor(C, tab, o)).text },
-    probe: async (o = {}) => { left(); const rec = await hotspotsFor(C, tab); return (await probeTargets(C, tab, rec, o)).lines },
+    probe: async (o = {}) => { left(); await acting(o); const rec = await hotspotsFor(C, tab); return (await probeTargets(C, tab, rec, o)).lines },
     viewport: (v) => { vp = v },
     useTab: (t) => { tab = t },
     sleep: (ms) => sleep(Math.min(+ms || 0, 30000)),
@@ -1467,7 +1545,7 @@ async function doRun(a) {
         const it = items[i], t1 = Date.now()
         if (Date.now() - t0 > lim) { rows.push({ item: it, ok: false, error: 'not started: time is up' }); continue }
         try { const r = await fn(it, i); rows.push(Object.assign({ item: it, ok: true }, r && typeof r === 'object' ? r : r === undefined ? {} : { value: r }, { ms: Date.now() - t1 })) }
-        catch (e) { if (ctx.stopped) throw e; rows.push({ item: it, ok: false, error: String(e && e.message || e).slice(0, 300), ms: Date.now() - t1 }) }
+        catch (e) { if (ctx.stopped || personStop) throw e; rows.push({ item: it, ok: false, error: String(e && e.message || e).slice(0, 300), ms: Date.now() - t1 }) }
       }
       return rows
     },
@@ -1479,8 +1557,11 @@ async function doRun(a) {
     result = await Promise.race([p, new Promise((_r, rej) => setTimeout(() => rej(new Error('time is up (' + lim / 1000 + ' s) — what was captured is in the response')), lim + 1000))])
   } catch (e) { error = String(e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e) }
   if (ctx.stopped) error = ctx.stopped
+  else if (personStop) error = personStop
   if (error) for (const t of new Set([tab, ...touched].filter((x) => x !== undefined && !(own && x === own && !a.keepTab)))) await C.call('/freeze', { tab: t, on: false }).catch(() => {})
-  if (own && !a.keepTab) await C.call('/close', { tab: own, back: backOf.get(String(own)) }).catch(() => {})
+  const ownHanded = own && handed.has(String(own))
+  if (ownHanded && !a.keepTab) lines.push('tab ' + own + ' left open: the person used it during run')
+  if (own && !a.keepTab && !ownHanded) await C.call('/close', { tab: own, back: backOf.get(String(own)) }).catch(() => {})
   const failed = liftFailed(reports)
   let sheet = null
   const pngs = files.filter((f) => /\.png$/i.test(f) && fs.existsSync(f))
@@ -1495,7 +1576,7 @@ async function doRun(a) {
       + (rows.length ? '<table>' + rows.map((r) => '<tr class="' + (r.ok ? '' : 'no') + '"><td>' + esc(typeof r.item === 'string' ? r.item : JSON.stringify(r.item)) + '</td><td>' + esc(r.ok ? JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k]) => !['item', 'ok', 'ms'].includes(k)))).slice(0, 300) : r.error) + '</td></tr>').join('') + '</table>' : '')
       + '<div class=g>' + pngs.map((f) => '<figure><img loading=lazy src="' + esc('file://' + f) + '"><figcaption>' + esc(path.relative(OUT, f)) + '</figcaption></figure>').join('') + '</div>')
   }
-  return { ok: !error && rows.every((r) => r.ok), error, result, tabId: a.keepTab ? own : undefined, rows, log: lines, failedAll: failed, sheet, files: files.length, s: Math.round((Date.now() - t0) / 1000) }
+  return { ok: !error && rows.every((r) => r.ok), error, result, tabId: a.keepTab || ownHanded ? own : undefined, rows, log: lines, failedAll: failed, sheet, files: files.length, s: Math.round((Date.now() - t0) / 1000) }
 }
 
 async function actRun(C, a, viaBridge, size) {
@@ -1526,7 +1607,7 @@ async function actRun(C, a, viaBridge, size) {
     const x = r && Array.isArray(r.evals) ? r.evals.find((e) => e && e.__act === k) : null
     return x ? x.v : ev('(() => { const v = window.__mgAct && window.__mgAct[' + JSON.stringify(k) + ']; delete window.__mgAct; return v })()').catch(() => undefined)
   }
-  let from = 0, retried = false, stop = null, tail = false
+  let from = 0, stop = null, tail = false
   if (viaBridge) { await ev(ACT_MARK_JS); got.st0 = await ev(ACT_STATE_JS); await ev(ACT_WATCH_JS) }
   for (;;) {
     try {
@@ -1544,11 +1625,7 @@ async function actRun(C, a, viaBridge, size) {
     } catch (e) {
       const miss = marked(e, MISSED), cov = marked(e, COVERED)
       if (!miss && !cov) { if (viaBridge) await ev(onPage(pageProbeDone)).catch(() => {}); throw e }
-      if (miss && !retried) {
-        retried = true; notes.push('the first click went elsewhere (' + miss.replace(/^.*?: the click went to |, not the target$/g, '') + ') — repeated once')
-        from = clickAt[+/#(\d+)/.exec(miss)[1]]; continue
-      }
-      stop = cov || '⚠ the click did not reach the target twice: ' + miss.replace(/^.*?: /, '') + '. Something covers or moves it: outline or look:true'
+      stop = cov || '⚠ the click did not reach the target: ' + miss.replace(/^.*?: /, '') + '; the remaining steps were skipped. Look before clicking again: outline or look:true'
       tail = true
       break
     }
@@ -1716,14 +1793,14 @@ async function onMessage(m) {
         serverInfo: { name: 'mokt', title: 'Mokt', version: VERSION, websiteUrl: 'https://mokt.dev/', icons: [{ src: 'https://mokt.dev/icon-512.png', mimeType: 'image/png', sizes: ['512x512'] }] },
         instructions: 'Mokt («Мокт»; speech-to-text may write "mocked", «мокед»; «мокни сайт») — a design tool: local copies and screenshots of pages '
           + 'the user opens, to review a site, compare it with a layout or build a stand for developers. Copies stay on this machine; Mokt publishes nothing. '
-          + 'An offline stand of a page — call page: its file is the stand, do not rebuild it with your own scripts. To learn how a page is built, outline is enough (and extract / act where listed). If only part of a request is possible, finish that part and say what is left. '
+          + 'An offline stand of a page — call page: its file is the stand, do not rebuild it with your own scripts. To learn how a page is built, outline for structure; what is on screen — shot or act look:true. If only part of a request is possible, finish that part and say what is left. '
           + (toolset === 'copy'
             ? 'Copy set: tabs → open (pass its id as tab) → outline → page (HTML) / shot (PNG) → compare → close. guest:true — signed out. '
             : 'Order: tabs → open (pass its id as tab) → outline (structure, cheap; never read stand HTML in full) → page / shot (PNG) / duo. '
               + 'act — clicks and hovers; eval — read data; spec / compare — stand vs site; extract — a block with CSS; try — our CSS on the site; '
-              + 'run — many pages in one call; close — your tab; similar — this element\'s component in the person\'s code, verify candidates before reuse; "restart it" in a reply — call restart. guest: true — signed out. '
+              + 'run — many pages in one call; close — your tab; similar — this element\'s component in the person\'s code (ask where first), verify candidates before reuse; "restart it" in a reply — call restart. guest: true — signed out. '
               + 'Hotspots and motion timings come by themselves (open/outline — summary, extract — the block, page — files next to the stand): take them, do not guess; deeper — probe. ')
-          + 'Bridge replies flag person actions since your last call. Results: ' + OUT + '. Figma import is done by the Figma extension or the Mokt Figma plugin.',
+          + 'Bridge replies flag what the person did in the tab; a tab they used is theirs — no scrolling or cleanup unless asked. Results: ' + OUT + '. Figma import is done by the Figma extension or the Mokt Figma plugin.',
       })
     case 'ping': return reply({})
     case 'tools/list': return reply({ tools: available.map(({ run, ...t }) => ({ ...t, annotations: ANNOTATIONS[t.name] })) })
@@ -1747,8 +1824,7 @@ async function onMessage(m) {
       const prefix = () => (ctx.inj.length ? ctx.inj.join('\n') + '\n' : '') + (ctx.lines.length ? ctx.lines.join('\n') + '\n' + head : head)
       try {
         const r = await journalCall.run(ctx, () => t.run(a))
-        let slow = ''; try { slow = await slowNote(t.name, a, ctx) } catch (_e) {  }
-        return reply({ content: [{ type: 'text', text: prefix() + r.text + (slow ? '\n' + slow : '') }].concat(r.images || []) })
+        return reply({ content: [{ type: 'text', text: prefix() + r.text }].concat(r.images || []) })
       } catch (e) {
         if (ctx.stopped) return reply({ content: [{ type: 'text', text: prefix() + (ctx.opened ? 'tab ' + ctx.opened + '\n' : '') + ctx.stopped }] })
         const msg = (e && e.message) || (typeof e === 'string' ? e : '') || 'no message (' + ((e && e.name) || typeof e) + '): call again; if it repeats — restart'

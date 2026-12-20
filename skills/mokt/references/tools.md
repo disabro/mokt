@@ -85,7 +85,7 @@ Mokt finds the "live" parts of a page that you cannot see without a mouse, witho
 |---|---|
 | `open` | a summary: how many hotspots and the main ones |
 | `outline` | counts and examples with `@N`, menus first. Use `full:true` for all hotspots and motion |
-| `page` | the map plus a hover pass showing what appears (tooltips, popups), in `_src-<name>.hotspots.txt` next to the stand |
+| `page` | the map in `_src-<name>.hotspots.txt` next to the stand; the hover pass (what appears) only with `probe: true` |
 | `extract` | hotspots inside the extracted block (in the response and as a comment in the file) |
 
 The map:
@@ -107,11 +107,15 @@ what appears (walk over 1 points):
 Sources: `:hover` / `:focus` rules from CSS (what they show on hover, even what is hidden right now), hover handled by scripts (`js hover`: menus that open on hover), a custom cursor without a button
 (div "buttons"), tooltips, disclosures. Identical ones are
 shown as "×N". `@N` numbers are shared with `outline`: step `{"hover":"@6"}`. The latest map of a page is also saved to
-`~/Downloads/mokt/hotspots/<site>/<path>.txt`. The automatic pass only hovers and never clicks anything.
+`~/Downloads/mokt/hotspots/<site>/<path>.txt`. Nothing is hovered or clicked unless you ask (`probe`, `page` with
+`probe: true`); a map with no walk does not mean nothing appears.
 
 Deeper: `probe`. `click: true` also opens expanders (dangerous ones, such as "Log out", "Delete", "Buy", "Send",
-are skipped; whatever opens is closed with the same click; if the address changes, it goes back). `shots: true` takes a
-PNG of everything that appears; `limit` is how many hotspots (12). `hotspots` returns the map on its own (`within`:
+are skipped), one click each. In your own tab (`open`, untouched by the person) Escape tries to close what opened —
+the reply says if it stayed open — and an address change goes back. In the person's tab, or one they have used since
+`open`, nothing is undone: the walk stops after the first click, whatever it opened, and the reply counts only the
+points actually walked — to test every expander, `open` the page in your own tab. `shots: true` takes a
+PNG of the first element that appears (a failed PNG is said in the line); `limit` is how many hotspots (12). `hotspots` returns the map on its own (`within`:
 inside a block; `styling`: also rules that only change color). `freeze` is the extension's freeze (bridge): a hover
 tooltip stays on screen.
 
@@ -155,8 +159,7 @@ file did not load; different text styles; text or background color; border radiu
 different frame); lost `::before` / `::after`; different size; the element is hidden in the stand (wrong state); empty
 canvas (WebGL without a frame). `warning` in `losses` means almost nothing was visible on the live page: "0 losses"
 does not mean "all good" here, so open the stand and look. Details for each element are in `_src-<name>.losses.json`
-next to the stand; a summary of all snapshots is in `~/.mokt/losses.jsonl` (which losses repeat from site to site,
-i.e. what to fix in Mokt). `losses: false` on `page` skips the check; `lossMax` sets how many elements (150).
+next to the stand. `losses: false` on `page` skips the check (the reply says `not checked`); `lossMax` sets how many elements (150).
 
 ## Tools
 
@@ -174,6 +177,9 @@ tab between commands and is re-applied only when it changes. `eval` does not set
 1440×900 (the window is set at launch and kept between commands; the visible area is about 1440×813); the bridge without `viewport` uses the window as it is. `dpr` 1–4 is the PNG density.
 
 ### `outline`: page outline
+
+Reading does not change the page. A fixed header gets the line `fixed header: its look on scroll not measured —
+scroll:true measures it (scrolls the page)`; `scroll: true` on `outline` or `extract` measures it.
 
 Structure and relations instead of HTML: the home page of a typical site is ~1,300 tokens, its HTML is ~123,000.
 
@@ -217,6 +223,13 @@ layers above the page:
 
 The DOM as it is on screen now, all CSS from the CSSOM, images and fonts embedded, scripts removed. It opens without
 the site and is the base of a stand.
+
+Before the capture `page` scrolls to the end and back so content that appears on scroll shows up (`reveal`) — only in
+your own tab: one you opened with `open` that the person has not used since, or `url` without `tab` in the call (a
+temporary tab). In the person's tab — or yours once they clicked or typed in it — it keeps their position and says
+`reveal: "not scrolled: the person's tab …"`: the stand may lack what appears on scroll. `reveal: true` scrolls
+anyway; for a complete stand, `page` with `url`. `extract` follows the same rule, but only travels through the block,
+not the whole page (`reveal: true` — the whole page); a block that only appears on scroll needs `reveal: true`.
 
 Web components carry over: an open shadow root goes into the file as declarative shadow DOM
 (`<template shadowrootmode="open">` inside the host), its `adoptedStyleSheets` as `<style>` inside the template, and
@@ -290,7 +303,9 @@ the check only in Mokt's own Chrome. The bridge always checks.
 ```
 
 The same steps as everywhere (`click`, `hover`, `key`, `type`, `wait`; the target is a selector, `@N` from `outline`
-or `{"text": …}`). After the steps `act` waits for the effect itself: the first DOM change (up to 0.5 s), then until
+or `{"text": …}`). One requested click is at most one press: if the click lands on something else (a layer that
+popped up), `act` stops with `⚠ the click did not reach the target: …; the remaining steps were skipped` — look
+(`outline` or `look: true`) before clicking again. After the steps `act` waits for the effect itself: the first DOM change (up to 0.5 s), then until
 it settles; after a click, key or text at least 0.35 s (a delayed panel), never more than 1.5 s. A call usually takes
 0.15–0.6 s, so do not add `{"wait": ms}` steps. It waits longer only for a reason: a loading indicator appeared
 (`aria-busy`, `role="progressbar"`, `<progress>`, "Loading…") — up to 6 s, or `⚠ still loading after 3.4 s: …` if it
@@ -353,22 +368,22 @@ properties. One call instead of a dozen `eval`s.
 ### `compare`: site vs stand
 
 `{"a": {"tab": 12}, "b": {"url": "http://localhost:8791/stand.html"}, "selectors": {...}, "viewport": {"width": 1920}}`
-runs the same `spec` on both; the response is a score and the differences: `header.radius: 16px … → 12px …`.
+runs the same `spec` on both; the response is the differences: `header.radius: 16px … → 12px …`.
 Numbers in px use a `tolerance` (0.5). For the box only the size is compared (the block sits
 in different places); `positions: true` compares coordinates too. The match count `n` is not compared. If the classes
 on the site and in the stand differ, give selectors for each side: `{"title": [".info", ".hlf-titlerow"]}`.
 `shot: {select: …}` also takes a PNG of both for a visual check. The measurement and the shot use one window size:
 pass `viewport` once (a different `shot.viewport` is an error).
 
-The first line is a score and a verdict: `score 97/100 · match — 1 style`. Verdicts: `match` (95+), `close` (80+),
-`partial` (50+), `different` — `match` allows small differences, so read the lines. The worst differences come first
-(a missing block before a slight color difference); the
+The first line counts them: `1 difference in 4 checked — 1 style`. No score or verdict: whether a change matters
+(a heading turned from blue to red) is your call from the task. A missing block comes before a size, a size before a
+color; the
 short answer shows 20 lines, `… N more (full: true — all)`. `pixels: true` with `shot` adds a map where differing
 pixels are red; very long full-page shots are compared from the top, and the answer says how much.
 Values here go site → stand. A selector found on neither page is `unchecked` (`· 1 unchecked` in the first line), not a
 match.
 
-**`map: true`** — the discrepancy map: up to 5 worst places, numbered, values **stand → site**, a PNG of the stand
+**`map: true`** — the discrepancy map: up to 5 places (missing, size, area, first screen first), numbered, no levels, values **stand → site**, a PNG of the stand
 with numbered frames; numbers stay between calls for the same pair of pages and width. Repeated elements (`.card`)
 are compared one by one (`×3 of 5`, `#3 of 5`); also order (`order swapped`, `rows swapped`), own shifts
 (`moved right 6px against the rest`), clipping and covering. `accept: [N]` keeps the shown property as intended,
@@ -379,7 +394,7 @@ means no sure pair: compare those with selectors, do not call the page done.
 
 **`transfer: true` — a block moved from a stand into code.** `compare {"a":{"url":"http://localhost:3000"},"b":{"url":"http://localhost:3001"},"transfer":true,"select":"section"}`
 (`a` — the stand, `b` — the page with the component; `select` may be `[reference, component]`; add `viewport` for another width). Classes and asset URLs mean nothing
-after a move, so pairs come from the place in the block: exact text, image order, the one time value. The answer is a
+after a move, so pairs come from the place in the block: exact text, the one image, a unique `alt` or nearby text, the one time value and decoration (several are not paired by order — they go to `unchecked` with their place; `b` — only in the component; also texts the reference lacks). The answer is a
 short list of places to look, each with a measurement — past the window edge by N px, `5 lines instead of 4`, time
 format `hh:mm:ss (reference mm:ss)`, an image that looks different by its pixels (a `data:` image and a file with the
 same picture are the same), `::before` background or mask gone and «the CSS declares url(…) but it computes to none»,
@@ -445,8 +460,16 @@ version on disk, the same call restarts it too: one `restart` is enough.
 
 ### `run`: a script over many pages
 
-Like Cloudflare's Code Mode: intermediate responses do not go through the context; you get the result. The code is the
-body of an async JS function:
+Like Cloudflare's Code Mode: intermediate responses do not go through the context; you get the result — so you do not
+see the screens while it runs. For independent pages after one visual check. A flow (feed, wizard, quiz) — first 2–3
+steps by `act` `look: true`, then a loop that checks the expected state after each step and throws when it is not there
+(recipe 5). `ok` only means no error, not that the goal was reached. In the person's tab (bridge) `run` stops before
+its next action when the person clicks, types or presses Enter or Escape there: `stopped: the person is using this tab`,
+with their actions on top. The check runs before each helper that may act (`open` with a tab, `click`, `steps`,
+`evaluate`, `freeze`, and `page` / `shot` / `extract` / `outline` / `duo` / `probe` with steps or clicks) — not inside a
+command already sent. A tab `run` opened itself and the person then used is left open. Warnings that a copy is
+incomplete (`not scrolled …`) go to `log` even when the script returns nothing. A wait that ran out before the page went quiet
+(`{"idle": 2000, "timeout": 100}`) adds `⚠ idle: … not reached` to `log`. The code is the body of an async JS function:
 
 ```js
 const urls = ['https://example.com/profile/1', 'https://example.com/profile/2']
@@ -486,13 +509,15 @@ API: `open(url, {idle})` · `click("Text" | ".sel" | "@N", {within, role, nth, e
 The person has an element (on a site, in Figma, in a Mokt dump) and a component like it probably exists in their own
 code. `similar` finds it, so you reuse it instead of rebuilding from a screenshot.
 
-- `dir`: the folder the person named; if they named none, your project folder (the one you were opened in). Ask once
-  only when there is no project. The folder is only read.
+- When: the person said the component exists or asked to find it. Otherwise ask first whether it is in their code
+  and where — a search for a component they no longer use only costs minutes.
+- `dir`: the folder the person named, and only it; if they asked to find it but named none, your project folder (the
+  one you were opened in), never a folder of many projects. The folder is only read.
 - Element: `select` (`@N` from `outline` or a CSS selector) with `tab`, or `dump` (the text of a Mokt dump from the
   extension or the Figma plugin). `limit`: 5 by default.
 - The response: the fingerprint (`element: tabs · 4 items · active #1 · Roboto Medium 14/24 · #3b6cff / #9aa3b5 ·
-  gap 16`), the texts and translation keys it found, then component definitions: `path:line · score · strong|likely|weak · matches: … · differs: …`,
-  and how to verify. A weak first candidate is preceded by `weak evidence — verify #1–3 before building a new component`: it means little evidence, not "absent" — check the candidates.
+  gap 16`), the texts and translation keys it found, then component definitions ordered by matches: `path:line · matches: …`, and how to verify.
+  No score or confidence label: the order is not a verdict — check the first candidates before reuse.
   Examples and styles support the definition through `used in:` and `+ base:`. On a dev build (React ≤18, Vue, Svelte, Angular) the component's own file comes first with
   `source: dev build (…)`; a dump whose header has `component: Name · path:line` puts that file first the same way
   (`source: dump (…)`). `on page: <selector> · <url>` tells where the element lives: `open` + `outline select` it.

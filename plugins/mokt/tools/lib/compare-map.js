@@ -127,7 +127,7 @@ function rank(spec, siteSpec, standSpec, view, isAcc = () => false) {
     const times = repeat(site) > 1 ? repeat(site) : 1
     const score = Math.round(best.w * area * top)
     const issue = { key: g.selector, selector: g.selector, n: site?.n || stand?.n, prop: best.prop, site: best.site, stand: best.stand, more: open.length - 1,
-      acc: all.length - open.length, times, score, level: score >= 70 ? 'critical' : score >= 30 ? 'notable' : 'minor',
+      acc: all.length - open.length, times, score,
       siteBox: parseBox(site?.box), standBox: parseBox(stand?.box) }
     ;(open.length ? issues : accepted).push(issue)
   }
@@ -136,7 +136,7 @@ function rank(spec, siteSpec, standSpec, view, isAcc = () => false) {
     const share = box ? Math.min(1, (box.w * box.h) / (W * H)) : 0.05
     const score = Math.round(x.w * (0.7 + 0.8 * Math.sqrt(share)) * (box && box.y < H ? 1.3 : 1))
     const issue = { key: x.prop + ':' + [x.selector, ...(x.also || [])].join(','), ...x, more: 0, acc: 0, times: 1, score,
-      level: score >= 70 ? 'critical' : score >= 30 ? 'notable' : 'minor', siteBox: box, standBox: parseBox(standSpec[x.selector]?.box) }
+      siteBox: box, standBox: parseBox(standSpec[x.selector]?.box) }
     ;(isAcc({ selector: x.selector, prop: x.prop, site: x.site, stand: x.stand }) ? accepted : issues).push(issue)
   }
   return { issues: same(instances(issues)).sort((a, b) => b.score - a.score), accepted: instances(accepted) }
@@ -235,7 +235,6 @@ function instances(list) {
     x.of = x.of || x.idx.length
     x.times = x.idx.length
     x.key = x.selector + '[' + (x.idx.length === x.of ? 'all' : x.idx.join(',')) + ']'
-    x.level = x.score >= 70 ? 'critical' : x.score >= 30 ? 'notable' : 'minor'
   }
   return out
 }
@@ -333,11 +332,9 @@ function describe(i) {
 }
 
 function text(r, issues, memo, mapFile, view, acc = {}) {
-  const crit = issues.filter((i) => i.level === 'critical').length
   const nAcc = (acc.accepted || []).length + issues.reduce((n, i) => n + (i.acc || 0), 0)
-  const rating = acc.empty ? 'no pairs' : r.score + '/100' + (nAcc ? ' raw' : '') + ' · ' + r.verdict
-  const head = rating + ' · ' + issues.length + ' issue' + (issues.length === 1 ? '' : 's')
-    + (crit ? ' · ' + crit + ' critical' : '') + (nAcc ? ' · ' + nAcc + ' accepted' : '') + (view ? ' · ' + view.w + '×' + view.h : '')
+  const head = (acc.empty ? 'no pairs · ' : '') + issues.length + ' issue' + (issues.length === 1 ? '' : 's')
+    + (nAcc ? ' · ' + nAcc + ' accepted' : '') + (view ? ' · ' + view.w + '×' + view.h : '')
   const lines = [head + (acc.coverage ? ' · ' + acc.coverage : '')]
   const ids = (label, list) => list?.length && label + ': #' + list.slice(0, 5).join(', #') + (list.length > 5 ? ' +' + (list.length - 5) : '')
   const delta = [ids('fixed', memo.fixed), ids('changed', memo.changed), ids('off map', memo.dropped), memo.fresh && 'new: ' + memo.fresh].filter(Boolean)
@@ -364,7 +361,7 @@ async function drawMap({ image, url, frames, k }) {
   const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
   const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0)
   const s = k || 1
-  const col = (f) => (f.level === 'critical' ? '#ff3b30' : '#ff9500')
+  const col = () => '#ff3b30'
   const pad = 2 * s
   for (const f of frames.slice().reverse()) {
     ctx.lineWidth = 2 * s; ctx.strokeStyle = col(f); ctx.setLineDash(f.dashed ? [6 * s, 4 * s] : [])
@@ -397,7 +394,7 @@ function frames(issues, clip) {
     if (!b) continue
     const x = b.x - clip.x, y = b.y - clip.y
     if (x + b.w < 0 || y + b.h < 0 || x > clip.width || y > clip.height) continue
-    out.push({ id: i.id, level: i.level, x, y, w: b.w, h: b.h, dashed: !own })
+    out.push({ id: i.id, x, y, w: b.w, h: b.h, dashed: !own })
   }
   return out
 }

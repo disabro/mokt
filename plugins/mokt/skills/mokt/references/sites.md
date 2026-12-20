@@ -53,7 +53,8 @@ changes size. So open and freeze **in one command**, as steps:
   carried over; otherwise the causes per element are in `_src-<name>.losses.json` (font, image, `::before`,
   background, hidden in the stand, empty WebGL canvas). `warning` means almost nothing was visible on the
   live page: "0 losses" means nothing then.
-- Next to the stand — `_src-<name>.hotspots.txt`: what appears on hover.
+- Next to the stand — `_src-<name>.hotspots.txt`: the hotspot map. What appears on hover — `probe: true` on
+  `page`, or the `probe` tool (slow: about 20 s on a big page).
 - Compare the stand with the site by style — `compare` (the response lists only differences).
 - A block from the site into a stand one-to-one — `extract` (the block's HTML and CSS, CDN sheets included).
 

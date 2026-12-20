@@ -33,7 +33,7 @@ function pageTransfer(o) {
       if (!any && declared(e, pseudo)) (it.unapplied = it.unapplied || []).push(pseudo || 'self')
     }
     if (kind === 'image') {
-      it.label = (e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || '').trim()
+      it.label = it.alt = (e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || '').trim()
       if (e instanceof HTMLImageElement) it.failed = e.complete && !e.naturalWidth
     } else if (kind === 'text') {
       it.text = own(e).slice(0, 200)
@@ -131,22 +131,27 @@ function pairUp(A, B) {
     if (ya.length === 1 && yb.length === 1) pairs.push([x, yb[0]])
     else if (yb.length > 1 || ya.length > 1) unchecked.push('text «' + x.text.slice(0, 24) + '» (' + Math.max(ya.length, yb.length) + ' alike)')
   }
+  const onlyB = tb.filter((y) => !ta.some((x) => norm(x.text) === norm(y.text)))
+  if (onlyB.length) unchecked.push(onlyB.length + ' text(s) only in b, first «' + onlyB[0].text.slice(0, 24) + '»')
+  const at = (x, b) => ' at ' + (b ? 'b ' : '') + x.box[0] + ',' + x.box[1]
   const ca = A.filter((x) => x.clock), cb = B.filter((x) => x.clock)
-  if (ca.length === cb.length) ca.forEach((x, i) => pairs.push([x, cb[i]]))
-  else if (ca.length || cb.length) unchecked.push('time values (' + ca.length + ' and ' + cb.length + ')')
+  if (ca.length === 1 && cb.length === 1) pairs.push([ca[0], cb[0]])
+  else if (ca.length || cb.length) unchecked.push('time values (' + ca.length + ' and ' + cb.length + ')' + (ca.length ? ca.map((x) => at(x)).join(',') : cb.map((x) => at(x, true)).join(',')))
   const ia = A.filter((x) => x.kind === 'image'), ib = B.filter((x) => x.kind === 'image')
-  const fits = (x, y) => { const r = (x.box[2] * x.box[3]) / Math.max(1, y.box[2] * y.box[3]); return r > 0.33 && r < 3 }
-  if (ia.length === ib.length && ia.every((x, i) => fits(x, ib[i]))) ia.forEach((x, i) => pairs.push([x, ib[i]]))
+  const key = (x) => norm(x.alt || (/^image by /.test(x.label) ? x.label : ''))
+  const used = new Set()
+  if (ia.length === 1 && ib.length === 1) { pairs.push([ia[0], ib[0]]); used.add(ib[0]) }
   else {
     for (const x of ia) {
-      const yb = ib.filter((y) => x.label && norm(y.label) === norm(x.label))
-      if (yb.length === 1 && ia.filter((z) => norm(z.label) === norm(x.label)).length === 1) pairs.push([x, yb[0]])
-      else unchecked.push(x.label.slice(0, 30))
+      const k = key(x), yb = k ? ib.filter((y) => key(y) === k) : []
+      if (yb.length === 1 && ia.filter((z) => key(z) === k).length === 1) { pairs.push([x, yb[0]]); used.add(yb[0]) }
+      else unchecked.push('image ' + (x.label ? '«' + x.label.slice(0, 30) + '»' : '') + at(x))
     }
   }
+  for (const y of ib) if (!used.has(y)) unchecked.push('image ' + (y.label ? '«' + y.label.slice(0, 30) + '»' : '') + at(y, true))
   const da = A.filter((x) => x.kind === 'box'), db = B.filter((x) => x.kind === 'box')
-  if (da.length === db.length) da.forEach((x, i) => pairs.push([x, db[i]]))
-  else if (da.length || db.length) unchecked.push('decorated boxes (' + da.length + ' and ' + db.length + ')')
+  if (da.length === 1 && db.length === 1) pairs.push([da[0], db[0]])
+  else if (da.length || db.length) unchecked.push('decorated boxes (' + da.length + ' and ' + db.length + ')' + (da[0] ? at(da[0]) : at(db[0], true)))
   return { pairs, unchecked: [...new Set(unchecked)] }
 }
 
@@ -196,7 +201,7 @@ function observe(A, B, pairs, delta, vw) {
 
 function text(r) {
   const top = r.places.slice(0, 6)
-  const out = ['transfer · ' + r.window + ' · a = reference, b = component · ' + r.pairs + ' pairs' + (r.unchecked.length ? ' · unchecked: ' + r.unchecked.slice(0, 4).join(', ') + (r.unchecked.length > 4 ? '…' : '') : '')]
+  const out = ['transfer · ' + r.window + ' · a = reference, b = component · ' + r.pairs + ' pairs' + (r.unchecked.length ? ' · unchecked: ' + r.unchecked.slice(0, 4).join(', ') + (r.unchecked.length > 4 ? ' +' + (r.unchecked.length - 4) + ' more' : '') : '')]
   if (!top.length && r.frameOnly) out.push('only the frame was checked: the selected block has no text, images or decoration inside — nothing else to measure here')
   else if (!top.length) out.push(r.unchecked.length ? 'no differences in the paired part — the unchecked places above were not compared' : 'nothing to check: no overflow, line count, time format, image or decoration differences in the paired places')
   for (const p of top) out.push(p.n + '  ' + p.title)

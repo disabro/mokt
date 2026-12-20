@@ -1,4 +1,4 @@
-# MOKT v4 — dump format and translation rules
+# MOKT — dump format and translation rules
 
 The dump is produced by the Mokt plugin in Figma. This file covers the basics of the format and how to read it when moving a layout to the web. The dump itself carries no legend.
 
@@ -7,11 +7,14 @@ Some tokens in the dump are Russian words that belong to the format (for example
 ## Header
 
 ```
-=== MOKT v4 · "Step=Pick 2" ===         what was captured: name of the selected layer
+=== MOKT · "Step=Pick 2" ===         what was captured: name of the selected layer
+about: UI layer tree from Mokt MCP — rebuild this layout     what this text is, for a model or a person without the skill
 resolvedBackground: #10141a          background under the root (first SOLID going up the parents)
 parentSize: 8334×5032, position: (100, 2961)
 ---
 ```
+
+The `about:` line carries no data. Dumps made before 18 December 2026 have no `about:` line and start with `=== MOKT · …`: the same format.
 
 A dump copied from a web page (the browser extension's **Copy code**) says `source: html` and, right after it, where the element came from:
 
@@ -46,7 +49,7 @@ FRAME "card" [#1] 320×100
 
 `truncated: node budget 4000 exceeded` — the screen was cut off, some branches are missing.
 
-`icons: 3f9a2c1b · 17 vector + 7 image + 4 asset + 2 shape · folder icons-3f9a2c1b/` — the dump contains icons, images and shapes. The plugin hands them over as an archive `icons-3f9a2c1b.zip` via the **Assets** button. `vector` is an SVG in the sprite, `image` is a raster icon component as PNG@2x, `asset` is an image fill in its original format, `shape` is a shape as a separate SVG (see `shape:` below). The hash is stable for the same set. To find the unpacked folder on the user's disk:
+`icons: 3f9a2c1b · 17 vector + 7 image + 4 asset + 2 shape + 2 export · folder icons-3f9a2c1b/` — the dump contains icons, images and shapes. The plugin hands them over as an archive `icons-3f9a2c1b.zip` via the **Assets** button. `vector` is an SVG in the sprite, `image` is a raster icon component as PNG@2x, `asset` is an image from a fill or stroke in its original format, `shape` is a shape as a separate SVG (see `shape:` below), `export` is a file whose export the designer set up (see `export:` below; `+ N export` appears only when there are some). The hash is stable for the same set. In `MANIFEST.txt` every file says where it came from: `from designer export`, `from source image`, or `from icon rule` / `from shape rule` (chosen by the Mokt rule: icon up to 64 px, shape not made of rectangles). To find the unpacked folder on the user's disk:
 
 ```bash
 find ~ -type d -name 'icons-3f9a2c1b' 2>/dev/null
@@ -79,6 +82,7 @@ TYPE "layer name" [#n] W×H
   bound: characters=Label, visible=showPing     a node property is bound to a component property
   radius: 10 | [8, 1, 1, 6]          one radius or [tl, tr, br, bl]
   clip: true
+  export: hero.svg (SVG), hero@2x.png (PNG 2x)   the designer set up export on this layer: file and setting (scale, w/h N, "with overlapping", "full bounds"); the files are in the Assets archive; the designer wants this layer as a file
   fill: #161a27 → bg/container       → variable name; ←raw — a colour with no token
   fill: GRADIENT_LINEAR 327° · #b19885 @ 12% (0%) > #bf9d8e (92%) → brand/gold · opacity 40%
   fill: IMAGE (scaleMode: CROP) · crop [0.5, 0, 0.25 / 0, 0.5, 0.1] · rotation 90° · filters exposure 0.2 · asset avatar--a1b2c3
@@ -207,7 +211,7 @@ ICON "Format Icon" [#n] 24×24
   icon: Format Icon · vector · fills #5e6a82 → icon/normal · symbol format-icon
 ```
 
-`vector` is an SVG asset; the colours listed are its colours **in this instance** (recolouring through overrides is accounted for; the sprite is drawn from the master, so colour it via `color`). `image` is a raster picture. `(мастер W×H)` = "(master W×H)": the instance is scaled relative to its master, and the `W×H` in the header is the size on screen. `symbol` is the id in the `icons.svg` sprite, which the plugin hands over with the **Assets** button (one file, a `<symbol id="…" viewBox="…">` for each unique icon; single-colour ones use `currentColor`). The plugin also hands over `icons-<hash>.zip`: the sprite, separate `name.svg` files, `name@2x.png` for raster icons, `name.png|jpg` for `asset` pictures, and `MANIFEST.txt`. For icons from a set the archive also includes variants that were not on screen (marked `вариант вне экрана` in the manifest, "variant off screen"), so the prototype has all states. If the user sent a dump without a sprite and the icons are needed, ask them to press **Assets**.
+`vector` is an SVG asset; the colours listed are its colours **in this instance** (recolouring through overrides is accounted for; the sprite is drawn from the master, so colour it via `color`). `image` is a raster picture. `(мастер W×H)` = "(master W×H)": the instance is scaled relative to its master, and the `W×H` in the header is the size on screen. `symbol` is the id in the `icons.svg` sprite, which the plugin hands over with the **Assets** button (one file, a `<symbol id="…" viewBox="…">` for each unique icon; single-colour ones use `currentColor`). The plugin also hands over `icons-<hash>.zip`: the sprite, separate `name.svg` files, `name@2x.png` for raster icons, `name.png|jpg` for `asset` pictures, and `MANIFEST.txt`. For icons from a set the archive also includes variants that were not on screen (marked `(variant not on screen)` in the manifest), so the prototype has all states. If the user sent a dump without a sprite and the icons are needed, ask them to press **Assets**.
 
 ## IDS
 
@@ -298,7 +302,7 @@ These Russian strings are part of the format. Keep them exactly as printed.
 | `(мастер W×H)` | "(master W×H)": on an `ICON`, the instance is scaled relative to its master; the header `W×H` is the on-screen size |
 | `(нет в мастере)` | "(not in the master)": after `+ path` in a `Δ` block, the node was added in the instance and does not exist in the master |
 | `скрыт` | "hidden": after `− path [#k]`, the master node is switched off in this instance |
-| `вариант вне экрана` | "variant off screen": in `MANIFEST.txt`, marks an icon variant that was not visible in the capture but is included in the archive |
+| `(variant not on screen)` | in `MANIFEST.txt`, marks an icon variant that was not visible in the capture but is included in the archive |
 | `warning: сет вариантов с ошибкой в Figma — вариант не прочитан` | "variant set has an error in Figma — variant not read": the COMPONENT_SET is broken; values were restored from the variant name |
 | `Заметка · <группа>` | "Note · <group>": root node with a human-language note, placed first in the group's row |
 | `Подпись · <имя блока>` | "Caption · <block name>": root node placed under the named block |
