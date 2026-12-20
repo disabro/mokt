@@ -2,8 +2,8 @@
 
 Mokt gives Claude a designer's eye for the interfaces you build together:
 
-- **the discrepancy map** — "is it done?" answered honestly: the worst differences between your build and the
-  original first, numbered on a screenshot, in plain words; differences you mark as intended stay accepted;
+- **the discrepancy map** — what still differs between your build and the
+  original, numbered on a screenshot, in plain words; differences you mark as intended stay accepted;
 - **your own components first** — point at an element and Mokt finds the closest component in your code, with
   its colour tokens and variants, so Claude reuses it instead of writing a near-copy;
 - **snippets** — take a block out as one HTML file, polish it without rebuilding your app, your agent brings the changes back

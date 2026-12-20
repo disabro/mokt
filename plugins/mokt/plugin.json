@@ -24,7 +24,7 @@
       "interface": {
         "displayName": "Mokt",
         "shortDescription": "A designer's eye for your AI",
-        "longDescription": "Mokt is a design tool for people who build interfaces with AI agents. It shows what still differs between your build and the design, worst first and numbered on a screenshot, and keeps the differences you mark as intended. It finds the component you already have in your code, with its colour tokens and variants, so the agent reuses it instead of writing a near-copy. It takes a block out as one HTML file to polish without rebuilding your app, then brings the changes back. And it captures the real design of a live page: styles, fonts, images, hovers, menus and pop-ups. Mokt runs on your computer in its own Chrome window: no server, no account, no telemetry.",
+        "longDescription": "Mokt is a design tool for people who build interfaces with AI agents. It shows what still differs between your build and the design, numbered on a screenshot, and keeps the differences you mark as intended. It finds the component you already have in your code, with its colour tokens and variants, so the agent reuses it instead of writing a near-copy. It takes a block out as one HTML file to polish without rebuilding your app, then brings the changes back. And it captures the real design of a live page: styles, fonts, images, hovers, menus and pop-ups. Mokt runs on your computer in its own Chrome window: no server, no account, no telemetry.",
         "developerName": "Denis Zhelonkin",
         "category": "Developer Tools",
         "capabilities": [
