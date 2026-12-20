@@ -966,7 +966,8 @@
     const seen = new Map(); for (const x of warnings) seen.set(x, (seen.get(x) || 0) + 1)
     warnings.length = 0
     for (const [x, n] of seen) warnings.push(n < 2 ? x : /^“[^”]*”: /.test(x) ? x.replace(/^(“[^”]*”)/, '$1 ×' + n) : x + ' (×' + n + ')')
-    const text = '=== MOKT v4 · "' + root.name + '" ===\n'
+    const text = '=== MOKT · "' + root.name + '" ===\n'
+      + 'about: UI layer tree from Mokt MCP — rebuild this layout\n'
       + 'resolvedBackground: ' + (bodyBg ? bodyBg.split(' ←')[0] : '#FFFFFF (page default)') + '\n'
       + 'source: html · width ' + w.innerWidth + ' · ' + count + ' nodes\n'
       + '---\n' + lines.join('\n') + '\n\n=== IDS ===\n' + ids.join('\n') + '\n'

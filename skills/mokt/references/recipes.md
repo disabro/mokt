@@ -11,7 +11,9 @@ For a site: `open` it in a new tab, then pass `tab: <tabId>`, and `close` at the
 
 A site page as a single file that you refine and show to developers.
 
-1. `outline` — make sure the page is in the right state (logged in, tab, filter).
+1. `outline` — make sure the page is in the right state (logged in, tab, filter). `page` with `url` opens a fresh
+   tab: a filter or tab you set in the person's tab is not there — for that state use `page` with `tab` (it keeps
+   their position and does not scroll: `reveal: true` if they agree) or repeat the state in `steps`.
 2. `page`:
    ```json
    { "name": "bhop", "url": "https://example.com/leaderboard/bhop",
@@ -21,7 +23,7 @@ A site page as a single file that you refine and show to developers.
    Width 1920: in a narrow window the site changes its layout (the sidebar disappears). Pages with hundreds
    of images — `assets: "files"`, otherwise you get 100 MB of base64.
 3. Look at `losses` in the response: Mokt has already compared the stand with the site. `found: 0` means everything
-   carried over; otherwise the reasons, per element, are in `_src-<name>.losses.json`.
+   it checked carried over (content that never appeared on the live page is not checked; `skipped` is not success); otherwise the reasons, per element, are in `_src-<name>.losses.json`.
 4. Check the rest of the response, not the HTML: `blocked` — a Cloudflare challenge page, capture again later; `failed` — 404s
    on the site itself (icons, avatars) — this is normal; a small size (< 200 KB for a page that usually weighs
    megabytes) — something is wrong.
@@ -104,6 +106,30 @@ Buttons, states, modals, requests — without a stand.
    catch empty clicks. The `sheet` — all frames on one page.
 5. A batch of stands without MCP — `ir-capture --bridge pages.json` (the `ir-capture` command line): 30 s pause
    and a stop at the first challenge page.
+
+**Not for flows.** `run` is for independent pages. A feed of screens, a wizard, a quiz, a game — each step depends on
+the one before, and a blind loop repeats the same screen for minutes (18.12: 10 addresses `?slide=…` gave the cover
+10 times, 252 s; a loop pressed S on a quiz that held the feed). Walk it this way:
+
+1. Eyes first: the first 2–3 transitions by `act` with `look: true`, including the first interactive screen (a
+   question, a form). Look at each frame: did the screen change, and why not.
+2. Only a path you saw working goes into a loop. Name the expected state before each step and check it after:
+   ```js
+   for (const id of ids) {
+     await steps([{ key: 's' }, { idle: 400 }])
+     const cur = await evaluate(() => document.querySelector('[data-screen].active')?.id)
+     if (cur !== 'yw-' + id) { log({ requested: id, actual: cur }); throw Error('unexpected screen') }
+     await shot('screen-' + id)
+   }
+   ```
+   A screen id alone may not be enough (a quiz keeps its id while it waits for an answer): check what changes —
+   stage, selected answer, a disabled button.
+3. Unmet — stop at once and look (`shot` or `act look: true`), do not send the next step.
+4. In the report keep apart "found in the DOM", "opened on screen" and "matched with the prototype". A section read
+   with `innerText` was not seen.
+5. In the person's tab (bridge) `run` stops before its next step when the person clicks, types or presses Enter or
+   Escape there: `stopped: the person is using this tab`. The check runs before each helper that may act: a step
+   already sent or a long `evaluate` is not interrupted. Ask them, then go on.
 
 ## 6. Page without login
 
@@ -204,10 +230,11 @@ A task like "here is my prototype, here is the site with a fresh build — click
 
 1. `open` the build — the response already lists points of interest: what expands on hover, where there is a pointer cursor without
    a button, tooltips, disclosures.
-2. `probe` with `click: true, shots: true` — Mokt hovers and clicks safe disclosures by itself, records what
-   appeared, with a PNG when something appeared. `walk over 0 points` means nothing was covered, not "no
+2. `probe` with `click: true, shots: true` in your own tab — Mokt hovers and clicks safe disclosures one click each,
+   records what appeared, with a PNG when something appeared (in the person's tab it stops after the first click). `walk over 0 points` means nothing was covered, not "no
    functionality": check the known buttons with `act` and `outline`.
-3. The same on the prototype (`open` → `probe`). The difference between the two maps is new or missing functionality.
+3. The same on the prototype (`open` → `probe`). The difference between the two maps — only among points both walks
+   actually covered (`walk over N of M`) — is new or missing functionality.
 4. Where the same thing looks different — `compare` by selectors (if the site and the prototype use their own —
    `{"name": ["site selector", "prototype selector"]}`).
 5. Report: new, missing, mismatches — with links to the PNGs.
@@ -215,27 +242,33 @@ A task like "here is my prototype, here is the site with a fresh build — click
 ## 14. Find the same component in the person's code
 
 When: "I already have this somewhere", "find the same component in my project / kit", "use our component, not a new
-one", "where is this in our code", "match it to our design system" — and whenever the person pastes a Mokt dump or
-points at an element next to a project and says "add this here" / "make this". A dump with the line `Find the closest
-existing component to this one in my project with Mokt similar, …` on top comes from the **Find in code** button of
-the Figma plugin: run this recipe right away, no questions. Never rebuild from a screenshot before this check.
+one", "where is this in our code", "match it to our design system" — run it right away. When the person only pastes a
+Mokt dump or points at an element and says "add this here" / "make this" / "take the colours from it", do not search
+yet: ask once «Is this component already in your code? Which project or folder?» — they know, and a search for a
+component that is gone or never existed only costs time. Search after a yes, in the folder they named. A dump that
+starts with `Before new code, ask me if this component is already in my project …` comes from the Figma plugin
+checkbox: ask that question, nothing more. They asked for a technique (colours, spacing), not the component — skip
+this recipe.
 
 **`Mokt pointer`** (the **Share with AI** button in the extension menu) is a marker, not a task: the task is in the person's
 words around it ("make it smaller", "like the second one"). Each numbered line is one element: kind, texts, size,
 CSS path. With `component: … file:line` — open that file and line. Without it — find the element in your project by
-its texts and path; in doubt, `similar` with `dump` set to the pointer. A `tab` in the first line is the tab id for
+its texts and path; not found — ask the person where it lives before a `similar` search. A `tab` in the first line is the tab id for
 Mokt tools in bridge mode: `outline` or `shot` that tab to see the element, and again to check your change.
-A Figma link with `node-id` — take the node through the Figma MCP, then `similar` in the code.
+A Figma link with `node-id` — take the node through the Figma MCP; `similar` in the code only if the person asked
+to find it or said yes to your question.
 
-1. Folder: the one the person named; otherwise your project folder. Ask once only if there is no project.
+1. Folder: the one the person named; only that folder. They asked to find it but named none — your project folder;
+   never the whole disk or a folder of many projects.
 2. Element: on an open page — `outline`, then `similar` with `select: "@N"` and `tab`; a pasted dump — `similar` with
-   `dump` (the whole text from `=== MOKT v4` or from `Mokt pointer`).
-3. Read the candidates: `matches` says why, `differs` says what is not the same (`height 48 vs 28`, `no #9aa3b5`,
-   `uppercase`). `used with these texts in …` — this component is already rendered with the same labels.
-4. Treat `next:` as a candidate. Check its import and usage, render its state and compare with the original.
-   With weak evidence, check all three candidates if needed. `nothing
-   similar` — say what was searched (folder, files) and try a wider folder once.
-5. Reuse: import the component and pass props (labels, active item, variant). Only what `differs` lists goes into
+   `dump` (the whole text from `=== MOKT` or from `Mokt pointer`).
+3. Read the candidates: `matches` says why; what differs you see by reading the file. `used with these texts in …` —
+   this component is already rendered with the same labels.
+4. Every candidate is unchecked. Check the first ones: import and usage, render the state, compare with the
+   original, reuse the one that matches. `nothing
+   similar` — say what was searched (folder, files) and go on with what the person asked; a wider folder only if they
+   say so.
+5. Reuse: import the component and pass props (labels, active item, variant). Only what differs from the original goes into
    props or a small variant. Nothing found — say what was searched and build new, using the tokens the response named.
 
 ## 15. Snippet: hand off a block or polish it outside the project
@@ -260,5 +293,6 @@ Only when you need them:
   (`all states · #1 div.promo · pad 24px → 32px`). Only on the computer that made the snippet.
 - Several edits across states, or someone else changed the project meanwhile: open the project page and `compare`
   with `snippet` and `tab`. `left ·` — still to move; `conflict ·` — the page changed it after the snippet (`· file: X`
-  — the file too, differently): keep the page value or ask, never overwrite it. Done when every state says `matches`.
-- The component is not where you expected: `similar`.
+  — the file too, differently): keep the page value or ask, never overwrite it. Done when every state says `matches`;
+  if a difference stays after your edit, do not compare again and again — show what is left to the person.
+- The component is not where you expected: ask the person where it lives; `similar` after their yes.

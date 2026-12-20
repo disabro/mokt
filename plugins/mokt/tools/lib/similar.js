@@ -137,8 +137,8 @@ function parseDumpTree(text) {
     const tok = /→\s*([^\s·]+)/.exec(v); if (tok && /^(fill|color|stroke)$/.test(key)) n.tokens.push({ hex: (/#[0-9a-f]{3,8}\b/i.exec(v) || [])[0], name: tok[1] })
     if (key === 'text') { const m = /^"((?:[^"\\]|\\.)*)"/.exec(v); if (m) n.text = m[1].replace(/\\(.)/g, '$1').replace(/\\n/g, ' ') }
     else if (key === 'font') {
-      const m = /^(.+?)\s+(\S+)\s+(\d+(?:\.\d+)?)px(?:\/(\d+(?:\.\d+)?)px)?/.exec(v)
-      if (m) { n.family = m[1]; n.weight = WEIGHT[m[2].toLowerCase().replace(/[^a-z]/g, '')] || (/^\d+$/.test(m[2]) ? +m[2] : undefined); n.size = Math.round(+m[3]); n.lh = m[4] ? Math.round(+m[4]) : undefined }
+      const m = /^(.+?)\s+((?:(?:Extra|Ultra|Semi|Demi) ?)?(?:Thin|Hairline|Light|Regular|Normal|Book|Medium|Bold|Heavy|Black)(?: Italic)?|Italic|\S+)\s+(\d+(?:\.\d+)?)px(?:\/(\d+(?:\.\d+)?)px(?!\s*\(resolved from auto\)))?/.exec(v)
+      if (m) { n.family = m[1]; n.weight = WEIGHT[m[2].toLowerCase().replace(/italic/, '').replace(/[^a-z]/g, '')] || (/^\d+$/.test(m[2]) ? +m[2] : undefined); n.size = Math.round(+m[3]); n.lh = m[4] ? Math.round(+m[4]) : undefined }
     } else if (key === 'color') { const m = /#[0-9a-f]{3,8}\b/i.exec(v); if (m) { const a = /@\s*(\d+)%/.exec(v); n.color = normHex(m[0]) + (a && +a[1] < 100 && !/@/.test(normHex(m[0])) ? '@' + a[1] : '') } }
     else if (key === 'fill') {
       if (/IMAGE/.test(v)) n.img = true
@@ -415,17 +415,6 @@ function features(fp, tokens, i18n) {
   return f
 }
 
-function differs(fp, text, got) {
-  const out = []
-  for (const c of fp.colors.slice(0, 3)) if (![...got.values()].some((ft) => ft.kind === 'color' && ft.hex === c.hex)) out.push('no ' + c.hex)
-  const nums = (re) => { const m = [...text.matchAll(re)].map((x) => +x[1]).filter((v) => v > 0 && v < 400); if (!m.length) return null; const cnt = new Map(); for (const v of m) cnt.set(v, (cnt.get(v) || 0) + 1); return [...cnt.entries()].sort((a, b) => b[1] - a[1])[0][0] }
-  if (fp.h && SIZED.test(fp.pattern) && !got.has('height ' + fp.h)) { const v = nums(/(?<![\w-])(?:min-)?height\s*:\s*['"]?(\d+)(?:px)?\b/gi); if (v) out.push('height ' + v + ' vs ' + fp.h) }
-  if (fp.gap && !got.has('gap ' + fp.gap)) { const v = nums(/(?<![\w-])gap\s*:\s*['"]?(\d+)(?:px)?\b/gi); if (v) out.push('gap ' + v + ' vs ' + fp.gap) }
-  if (fp.font.size && !got.has(fp.font.size + 'px')) { const v = nums(/font-?size\s*:\s*['"]?(\d+)(?:px)?\b/gi); if (v) out.push('font ' + v + ' vs ' + fp.font.size) }
-  if (/text-transform\s*:\s*uppercase|textTransform\s*:\s*['"]uppercase|(?<![\w-])uppercase(?![\w-])/.test(text) && fp.texts.some((t) => t !== t.toUpperCase())) out.push('uppercase')
-  return out.slice(0, 4)
-}
-
 const stemOf = (f) => path.basename(f).replace(/\.(stories|story|test|spec|styles?|module|styled|css)(?=\.)/gi, '').replace(/\.[^.]+$/, '').replace(/\.(stories|story|test|spec|styles?|module|styled)$/i, '')
 const isAux = (f) => /\.(stories|story|test|spec)\.[^.]+$/i.test(f)
 const isStyleJs = (f) => /\.(styles?|styled)\.[jt]sx?$/i.test(f) || /^styles?\.[jt]sx?$/i.test(path.basename(f))
@@ -568,15 +557,6 @@ function searchSimilar(dir, fp, opt = {}) {
     ls.forEach((l, i) => { if (l.length > 400) return; const n = lineRes.reduce((s, ft) => s + (g.got.has(ft.label) && ft.re.test(l) ? ft.w : 0), 0); if (n > bn) { bn = n; bi = i } })
     if (bi < 0) bi = Math.max(0, ls.findIndex((l) => /export\s+(default|const|function)|<template|<script/.test(l)))
     g.line = g === src && opt.source.line && sameFile(opt.source.file, g.main.rel) ? opt.source.line : bi + 1
-    const discriminating = [...g.got.values()].filter(ft => ft.kind === 'cls' && !/^(?:class \.)?(?:flex|block|inline|relative|absolute|items|justify|gap|text|font|bg|border|rounded|w-|h-|size-|group|peer|dark|focus|hover|whitespace|shrink|grow|overflow|transition|outline|cursor|pointer|select)/i.test(ft.label) && /[-_]/.test(ft.label.replace(/^class \./, '')) && !/(?:^|[-_])(?:focus|reset)(?:[-_]|$)/i.test(ft.label.replace(/^class \./, '')))
-    const exact = g === src && opt.source && opt.source.file && sameFile(opt.source.file, g.main.rel)
-    const keys = [...g.got.values()].filter(ft => ft.kind === 'key')
-    const named = [...g.got.values()].filter(ft => ft.kind === 'name')
-    const colors = [...g.got.values()].filter(ft => ft.kind === 'color' && !/^#/.test(ft.label))
-    const usage = g.usedIn && i18n.keys.length >= 2 && fp.texts.length >= 2
-    g.score = exact || (g === src && opt.source?.name && (defs.get(opt.source.name) || []).length === 1) ? 0.95 : discriminating.length >= 2 ? 0.82 : discriminating.length === 1 || keys.length || usage || named.length && colors.length ? 0.62 : 0.25
-    g.confidence = g.score >= 0.8 ? 'strong' : g.score >= 0.5 ? 'likely' : 'weak'
-    g.differs = differs(fp, [g.main, ...g.sib].map((d) => d.text).join('\n'), g.got)
     g.base = [...(g.linkedBase || [])]
     for (const m of g.main.text.matchAll(/(?:from\s*|import\s*)['"](\.[^'"]+)['"]/g)) {
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(g.main.rel), m[1])).replace(/\.(?:js|mjs)$/, '')
@@ -672,7 +652,6 @@ function similarText(fp, r) {
   const s = r.source, h = r.header || {}
   const local = h.page && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[^/:]+\.localhost)(:\d+)?(\/|$)/i.test(h.page)
   const out = [summary(fp) + (s ? ' · ' + (s.via === 'dump' ? 'component' : s.fw) + (s.name ? ' ' + s.name : '') + (s.file ? ' (' + s.file + (s.line ? ':' + s.line : '') + ')' : '') + (r.sourceFound ? '' : ' — source unavailable') : '') + (local ? ' · from your local dev server' : '')]
-  if (r.best.length && r.best[0].confidence === 'weak') out.unshift('weak evidence — verify #1–3 before building a new component')
   if (h.element) out.push('on page: ' + h.element + (h.page ? ' · ' + h.page : ''))
   if (fp.texts.length) out.push('texts: ' + fp.texts.slice(0, 6).map((t) => '"' + t + '"').join(', ') + (fp.texts.length > 6 ? ' +' + (fp.texts.length - 6) : ''))
   if (r.i18n.keys.length) out.push('i18n: ' + r.i18n.keys.slice(0, 4).map((k) => k.key).join(', ') + (r.i18n.keys.length > 4 ? ' +' + (r.i18n.keys.length - 4) : ''))
@@ -686,26 +665,18 @@ function similarText(fp, r) {
   r.best.forEach((g, i) => {
     const m = [...g.got.values()].sort((a, b) => b.w - a.w).map((ft) => ft.kind === 'patFile' ? fp.pattern + ' pattern' : ft.label)
     const extra = g.sib.filter((d) => !isAux(d.rel)).map((d) => path.basename(d.rel))
-    out.push((i + 1) + '. ' + g.main.rel + ':' + g.line + (g.sourceNote ? ' · ' + g.sourceNote : '') + ' · score ' + g.score.toFixed(2) + ' ' + g.confidence
+    out.push((i + 1) + '. ' + g.main.rel + ':' + g.line + (g.sourceNote ? ' · ' + g.sourceNote : '')
       + (m.length ? ' · matches: ' + [...new Set(m)].slice(0, 8).join(', ') : '')
       + (g.usedIn ? ' · used in: ' + g.usedIn.slice(0, 2).join(', ') : '')
       + (g.uses ? ' · renders ' + g.uses.slice(0, 2).join(', ') : '')
-      + (g.differs.length ? ' · differs: ' + g.differs.join(', ') : '')
       + (g.base.length ? ' · + base: ' + g.base.slice(0, 3).join(', ') : '')
       + (extra.length ? ' · + ' + extra.slice(0, 3).join(', ') : ''))
   })
   if (r.palette && r.palette.length) out.push('tokens: ' + r.palette.map((t) => t.hex + (t.near ? ' ≈ ' : ' = ') + t.name + (t.near ? ' (' + t.near + ')' : '')).join(', '))
   const vs = r.best[0].variants && Object.entries(r.best[0].variants)
   if (vs && vs.length) out.push('variants of #1: ' + vs.slice(0, 4).map(([k, v]) => k + ' ' + v.join('|')).join(' · '))
-  const top = r.best[0], second = r.best[1]
-  if (top.confidence !== 'weak') {
-    const base = path.basename(top.main.rel).replace(/\.[^.]+$/, '')
-    const name = /^index$/i.test(base) ? path.basename(path.dirname(top.main.rel)) : base
-    const tie = second && second.confidence !== 'weak' && top.score - second.score < 0.05
-    out.push('next: verify ' + name + (tie ? ' and #2 (scores are close)' : ''))
-  }
   const story = r.best[0].story ? r.best[0] : null
-  out.push('verify: ' + (story ? 'open its story (' + story.story.rel + ')' : r.showcase ? 'open the kit\'s demo (' + r.showcase + ')' : 'render the candidate') + ' and compare it with the original' + (top.confidence === 'weak' ? '; reuse it only if they match.' : '.'))
+  out.push('candidates, ordered by matches — not checked: ' + (story ? 'open #1\'s story (' + story.story.rel + ')' : r.showcase ? 'open the kit\'s demo (' + r.showcase + ')' : 'render #1–3') + ', compare with the original, reuse the one that matches.')
   return out.join('\n')
 }
 

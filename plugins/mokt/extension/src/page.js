@@ -286,6 +286,34 @@ function moktScroller(sel) {
   return best || se
 }
 const moktSleep = (t) => new Promise((r) => ((window.__irMove && window.__irMove.native && window.__irMove.native.st) || setTimeout).call(window, r, t))
+async function moktQuiet(max, quiet) {
+  const t0 = Date.now(), q = quiet || 80
+  let last = t0
+  const mo = new MutationObserver(() => { last = Date.now() })
+  mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
+  const busy = () => {
+    for (const a of document.getAnimations ? document.getAnimations() : []) {
+      if (a.playState !== 'running') continue
+      const t = a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming()
+      if (t && isFinite(t.endTime) && t.progress !== null && t.progress < 1) return true
+    }
+    for (const i of document.images) {
+      if (i.complete || i.loading === 'lazy') continue
+      const r = i.getBoundingClientRect()
+      if (r.width && r.height && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) return true
+    }
+    return false
+  }
+  try {
+    if (document.fonts && document.fonts.status !== 'loaded') await Promise.race([document.fonts.ready, moktSleep(max)])
+    for (;;) {
+      const now = Date.now()
+      if (now - t0 >= max) return { ms: now - t0, quiet: false }
+      if (now - last >= q && !busy()) return { ms: now - t0, quiet: true }
+      await moktSleep(Math.min(20, Math.max(1, max - (now - t0))))
+    }
+  } finally { mo.disconnect() }
+}
 async function moktScrollEnd(sel, ms) {
   const sleepA = moktSleep
   const el = moktScroller(sel)
@@ -296,16 +324,17 @@ async function moktScrollEnd(sel, ms) {
   while (Date.now() - t0 < (ms || 60000)) {
     const max = el.scrollHeight - el.clientHeight
     if (el.scrollTop >= max - 1) {
-      if (el.scrollHeight === last) { if (++stable >= 3) break } else { stable = 0; last = el.scrollHeight }
-      await sleepA(500)
+      if (el.scrollHeight === last) { if (++stable >= 2) break } else { stable = 0; last = el.scrollHeight }
+      await moktQuiet(500, 150)
       continue
     }
     to(Math.min(max, el.scrollTop + Math.max(200, el.clientHeight * 0.8))); n++
-    await sleepA(200)
+    await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), sleepA(400)])
+    await moktQuiet(200, 50)
   }
   const height = el.scrollHeight
   to(0)
-  await sleepA(300)
+  await moktQuiet(300, 80)
   return { steps: n, height, timeout: Date.now() - t0 >= (ms || 60000) }
 }
 
@@ -313,21 +342,32 @@ async function moktReveal(ms) {
   const el = moktScroller(null)
   if (!el || el.scrollHeight <= el.clientHeight + 1) return { steps: 0 }
   const was = new Set(document.getAnimations ? document.getAnimations() : [])
-  const r = await moktScrollEnd(null, ms || 15000)
-  let finished = 0
-  for (const a of document.getAnimations ? document.getAnimations() : []) {
-    if (was.has(a)) continue
-    const t = a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming()
-    if (!t || !isFinite(t.endTime)) continue
-    try { a.finish(); finished++ } catch (_e) {  }
-  }
-  let last = Date.now()
-  const mo = new MutationObserver(() => { last = Date.now() })
+  const hist = new Map()
+  let waiting = false, last = 0
+  const ticker = (h) => h.n >= 3 && (h.last - h.first) / (h.n - 1) >= 100
+  const mo = new MutationObserver((rs) => {
+    const now = Date.now()
+    for (const x of rs) {
+      const h = hist.get(x.target) || { n: 0, first: now, last: now }
+      h.n++; h.last = now; hist.set(x.target, h)
+      if (waiting && !ticker(h)) last = now
+    }
+  })
   mo.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['style', 'class'] })
-  const t0 = Date.now()
-  while (Date.now() - last < 300 && Date.now() - t0 < 2000) await moktSleep(100)
-  mo.disconnect()
-  return Object.assign(r, { finished })
+  try {
+    const r = await moktScrollEnd(null, ms || 15000)
+    let finished = 0
+    for (const a of document.getAnimations ? document.getAnimations() : []) {
+      if (was.has(a)) continue
+      const t = a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming()
+      if (!t || !isFinite(t.endTime)) continue
+      try { a.finish(); finished++ } catch (_e) {  }
+    }
+    waiting = true; last = Date.now()
+    const t0 = Date.now()
+    while (Date.now() - last < 200 && Date.now() - t0 < 2000) await moktSleep(50)
+    return Object.assign(r, { finished })
+  } finally { mo.disconnect() }
 }
 
 const moktT = (e) => (e.textContent || '').trim().replace(/\s+/g, ' ')

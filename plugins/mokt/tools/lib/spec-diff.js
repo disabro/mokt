@@ -37,11 +37,7 @@ function specDiff(x, y, tol, positions) {
       diff: changes.map((c) => c.line) })
   }
   groups.sort((a, b) => b.weight - a.weight || b.penalty - a.penalty)
-  const worst = groups.reduce((n, g) => Math.max(n, g.penalty), 0)
-  const mean = groups.reduce((n, g) => n + g.penalty, 0) / Math.max(1, keys.size)
-  const score = groups.length ? Math.min(99, Math.round(100 - (worst + 3 * mean) / 4)) : 100
-  const verdict = score >= 95 ? 'match' : score >= 80 ? 'close' : score >= 50 ? 'partial' : 'different'
-  return { same: !groups.length && !unchecked.length, unchecked, diff: groups.flatMap((g) => g.diff), groups, score, verdict,
+  return { same: !groups.length && !unchecked.length, unchecked, diff: groups.flatMap((g) => g.diff), groups, checked: keys.size - unchecked.length,
     summary: ['missing', 'extra', 'error', 'wrong size', 'position', 'text', 'style'].filter((k) => counts.has(k)).map((k) => counts.get(k) + ' ' + k).join(', ') }
 }
 
