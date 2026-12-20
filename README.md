@@ -2,10 +2,10 @@
 
 **See it. Mokt it.** Mokt is a design tool for people who build interfaces with AI agents. Agents already click
 and take screenshots; what they lack is a designer's eye. Mokt gives them one: the real design of a page, the
-components you already have, and an honest answer to "is it done?".
+components you already have, and exact facts about what still differs.
 
 **Your AI says it's done. Mokt shows what's still wrong.** The discrepancy map compares your build with the
-original or the live site and names the worst places first — up to five, numbered on a screenshot, in plain words:
+original or the live site and names what still differs — up to five places, numbered on a screenshot, in plain words:
 "the Buy button is missing", "the title font is 22 px, should be 28 px". Mark a difference as intended and the agent
 leaves it alone next time. No list of selectors needed: Mokt works out which element is which. Moved a block from
 your stand into your project's code? Ask "check the move": Mokt lists the places to look, each with a number, and
@@ -17,8 +17,7 @@ it already has — so the agent reuses it instead of writing a near-copy. In our
 systems the right component was in the top three for 26 of 26 elements.
 
 **Make twenty design changes. Rebuild your app once.** Take a block out as one HTML file, polish it with your agent
-without waiting for rebuilds, then your agent brings every change back into the project in one go. Mokt notices when small
-edits start eating your time and suggests it.
+without waiting for rebuilds, then your agent brings every change back into the project in one go.
 
 And everything around it:
 
