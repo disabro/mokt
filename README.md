@@ -14,18 +14,28 @@ When you describe an element in words, the agent has to find it first. Point at 
 The agent gets the page address and the exact element, so it goes straight there. You need both the extension and the
 Mokt plugin or MCP server.
 
-One example, Sonnet 5.6 and a pricing card from a live page, one run each:
+## Tested on ten models
 
-| | Time | Model cost at API prices |
-|---|---|---|
-| Described in words, without Mokt | 5 min 32 s | $0.40 |
-| Described in words, with Mokt | 1 min 26 s | $0.31 |
-| Pointed at, with Mokt | 31 s | $0.13 |
+Each model saved the same pricing card from GitHub as an HTML file with and without Mokt, two or three runs each so far.
+A copy is exact when a script finds no difference from the live page in 10 checks.
 
-Mokt itself is free. The cost column shows what the model's tokens would cost through the API. On a Claude
-subscription you don't pay it separately, it counts toward your usage limits.
+| Model | Time without Mokt | Time with Mokt | Exact copies without | Exact copies with |
+|---|---|---|---|---|
+| Haiku 5.5 | 6 min 02 s | 38 s | 0 of 3 | 3 of 3 |
+| Sonnet 5.5 | 1 min 14 s | 2 min 19 s | 0 of 3 | 1 of 3 |
+| Sonnet 5.6 | 4 min 45 s | 54 s | 2 of 2 | 3 of 3 |
+| Opus 5.5 | 3 min 02 s | 36 s | 0 of 2 | 3 of 3 |
+| Opus 5.6 | 3 min 40 s | 1 min 01 s | 3 of 3 | 3 of 3 |
+| Fable 5.2 | 6 min 38 s | 34 s | 2 of 2 | 2 of 2 |
+| GPT-6 Luna | 29 s | 32 s | 0 of 2 | 0 of 2 |
+| GPT-6.1 Terra | 42 s | 25 s | 0 of 2 | 2 of 2 |
+| GPT-6.2 Sol | 22 s | 1 min 33 s | 0 of 2 | 2 of 2 |
+| GPT-6.3 Astra | 1 min 46 s | 1 min 33 s | 0 of 2 | 1 of 2 |
 
-Times vary between runs, and other elements will differ.
+Mokt did not always help: Sonnet 5.5 was slower with it and exact in 1 of 3 runs, and GPT-6 Luna in 0 of 2.
+GPT-6.2 Sol once declined to copy the card without Mokt, and in two runs Sol and Astra had Mokt but did not use it. Those runs are counted too.
+Mokt 1.1.3, December 2026, median time.
+[Full results](https://mokt.dev/benchmark/), with cost and tokens.
 
 ## What else it does
 
