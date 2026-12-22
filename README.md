@@ -23,8 +23,8 @@ A copy is exact when a script finds no difference from the live page in 10 check
 |---|---|---|---|---|
 | Haiku 5.5 | 6 min 02 s | 38 s | 0 of 3 | 3 of 3 |
 | Sonnet 5.5 | 1 min 14 s | 2 min 19 s | 0 of 3 | 1 of 3 |
-| Sonnet 5.6 | 4 min 45 s | 54 s | 2 of 2 | 3 of 3 |
-| Opus 5.5 | 3 min 02 s | 36 s | 0 of 2 | 3 of 3 |
+| Sonnet 5.6 | 3 min 44 s | 54 s | 2 of 3 | 3 of 3 |
+| Opus 5.5 | 3 min 02 s | 36 s | 0 of 3 | 3 of 3 |
 | Opus 5.6 | 3 min 40 s | 1 min 01 s | 3 of 3 | 3 of 3 |
 | Fable 5.2 | 6 min 38 s | 34 s | 2 of 2 | 2 of 2 |
 | GPT-6 Luna | 29 s | 32 s | 0 of 2 | 0 of 2 |
