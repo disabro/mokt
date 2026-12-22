@@ -8,6 +8,8 @@ const { risky, probeRisk, stop: STOP, checkStep } = require('./lib/irreversible.
 const { pageSpec, pageExtract, pageCanvasMark } = require('./lib/inspect.js')
 const { pageHotspots, pageProbeRest, pageProbeMark, pageProbeDiff, pageProbeDone } = require('./lib/hotspots.js')
 const { pageLossTag, pageLossCheck } = require('./lib/losses.js')
+const { pageStateTargets, pageStateMark, pageStateDiff, pageStateQuiet, pageStateDone, pageSource, canvasRules } = require('./lib/states.js')
+const { liveHtml } = require('./lib/live-copy.js')
 const { pageUseMark, pageUseDone } = require('./lib/svg-ids.js')
 const { pageScrollSave, pageScrollBack } = require('./lib/scroll.js')
 const { pageMotion } = require('./lib/motion.js')
@@ -109,12 +111,14 @@ class Capture {
       if (this.mode !== 'bridge') { args.push('--profile', this.profile); if (this.headless) args.push('--headless') }
       fs.mkdirSync(path.join(os.homedir(), '.mokt'), { recursive: true })
       const logFile = path.join(os.homedir(), '.mokt', 'mcp-capture.log')
-      const fd = fs.openSync(logFile, 'a'), from = fs.fstatSync(fd).size
+      const fd = openLog(logFile), from = fs.fstatSync(fd).size
       log('starting', this.label + ':', args.slice(1).join(' '), '· log', logFile)
-      const c = this.child = spawn(process.execPath, args, { stdio: ['ignore', fd, fd] })
+      const shared = this.mode === 'bridge'
+      const c = this.child = spawn(process.execPath, args, { stdio: ['ignore', fd, fd], detached: shared })
+      if (shared) c.unref()
       c.on('exit', (code) => { log('ir-capture (' + this.label + ') exited, code', code); if (this.child === c) this.child = null })
       for (let i = 0; i < 100; i++) {
-        if (await this.alive()) return
+        if (await this.alive()) { if (shared) this.child = null; return }
         if (!this.child) throw new Error('ir-capture (' + this.label + ') did not start: ' + (logTail(logFile, from) || 'no reason in the log') + ' (log: ' + logFile + ')')
         await sleep(200)
       }
@@ -179,6 +183,11 @@ class Capture {
     if (this.temp) fs.rmSync(this.profile, { recursive: true, force: true })
   }
 }
+function openLog(file) {
+  const fd = fs.openSync(file, 'a', 0o600)
+  try { fs.fchmodSync(fd, 0o600) } catch (_e) {  }
+  return fd
+}
 function logTail(file, from) {
   try {
     const fd = fs.openSync(file, 'r'), size = fs.fstatSync(fd).size, len = Math.min(8000, size - from), b = Buffer.alloc(Math.max(0, len))
@@ -188,17 +197,19 @@ function logTail(file, from) {
     return (why.length ? why : lines).slice(-2).join(' · ').replace(/^ir-capture:\s*/, '').slice(0, 600)
   } catch (_e) { return '' }
 }
-const main = new Capture({ port: PORT, mode: MODE, profile: PROFILE, headless: env('HEADLESS') === '1', label: 'main' })
+const MODE_FILE = path.join(os.homedir(), '.mokt', 'mode')
+const remembered = () => { try { return fs.readFileSync(MODE_FILE, 'utf8').trim() === 'bridge' && fs.existsSync(path.join(os.homedir(), '.mokt', 'bridge-key')) } catch (_e) { return false } }
+const main = new Capture({ port: PORT, mode: MODE === 'auto' && remembered() ? 'bridge' : MODE, profile: PROFILE, headless: env('HEADLESS') === '1', label: 'main' })
 let guestCap = null
 const guest = () => guestCap || (guestCap = new Capture({ port: GUEST_PORT, mode: 'serve', own: true, temp: true, headless: true, label: 'guest, signed out',
   profile: fs.mkdtempSync(path.join(os.tmpdir(), 'mokt-guest-')) }))
 const cap = (a) => (a && a.guest ? guest() : main)
 
 async function shutdown() {
-  await Promise.all([main.stop(), guestCap && guestCap.stop()].filter(Boolean))
+  await Promise.all([main.mode !== 'bridge' && main.stop(), guestCap && guestCap.stop()].filter(Boolean))
   process.exit(0)
 }
-process.on('exit', () => { for (const c of [main, guestCap]) if (c && c.child) c.child.kill() })
+process.on('exit', () => { for (const c of [main, guestCap]) if (c && c.child && c.mode !== 'bridge') c.child.kill() })
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, shutdown)
 
 const myFiles = [__filename, path.join(__dirname, 'lib/irreversible.js'), path.join(__dirname, 'lib/outline.js'), path.join(__dirname, 'lib/inspect.js'), path.join(__dirname, 'lib/hotspots.js'), path.join(__dirname, 'lib/losses.js'), path.join(__dirname, 'lib/motion.js'), path.join(__dirname, 'lib/injection.js')]
@@ -398,6 +409,7 @@ function pageBlockReveal(sel) {
       el.scrollTo({ top: y, behavior: 'instant' }); await moktSleep(200)
       if (y + h >= bottom || el.scrollTop < y - 1) break
     }
+    if (el.scrollTop > Math.max(0, top - h / 3)) { el.scrollTo({ top: Math.max(0, top - h / 3), behavior: 'instant' }); await moktSleep(100) }
     for (const a of document.getAnimations ? document.getAnimations() : []) {
       if (was.has(a)) continue
       const t = a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming()
@@ -476,7 +488,7 @@ const SHOT_PREP = (o) => `(async (o) => {
     const x0 = Math.min(...bs.map((b) => b.x)) - pad, y0 = Math.min(...bs.map((b) => b.y)) - pad
     const x1 = Math.max(...bs.map((b) => b.x + b.w)) + pad, y1 = Math.max(...bs.map((b) => b.y + b.h)) + pad
     c = { x: Math.max(0, x0), y: Math.max(0, y0), width: Math.min(docW, x1) - Math.max(0, x0), height: Math.min(docH, y1) - Math.max(0, y0) }
-  } else if (o.full) c = { x: 0, y: 0, width: docW, height: docH }
+  } else if (o.full) c = { x: 0, y: +o.top || 0, width: docW, height: docH - (+o.top || 0) }
   else c = { x: scrollX, y: scrollY, width: innerWidth, height: innerHeight }
   const k = o.scale || devicePixelRatio, lim = Math.floor(16000 / k)
   const cut = c.height > lim
@@ -669,6 +681,99 @@ async function pageRun(C, a) {
     if (marked && !opened) await C.call('/eval', { tab: a.tab, js: onPage(pageUseDone) }, 0.5).catch(() => {})
   }
 }
+async function doSource(C, a) {
+  const t0 = Date.now(), t = await aim(C, a), tab = t.tab, v = viewports(a, await C.isBridge())[0]
+  const dir = path.join(path.dirname(outFile(a.out, safe(a.name), '.html')), safe(a.name) + '-source'), st = path.join(dir, 'states')
+  const size = sizeStep(v)
+  const steps = (list) => C.call('/steps', { tab, settle: false, steps: size.concat(prepSteps(list)) })
+  if (a.steps && a.steps.length) await steps(a.steps)
+  const theirs = await personTab(C, tab)
+  let scrolled = null
+  if (!theirs && a.reveal !== false) {
+    await C.call('/eval', { tab, js: onPage(pageStateMark) })
+    await steps([{ reveal: true }]).catch(() => {})
+    await C.call('/eval', { tab, js: `(async () => { scrollTo(0, 0); const t0 = Date.now(); let last = t0; const o = new MutationObserver((l) => { if (l.some((m) => !m.target.ownerSVGElement)) last = Date.now() }); o.observe(document.body, { subtree: true, attributes: true, childList: true })
+      while (Date.now() - t0 < 4000 && (Date.now() - last < 600 || Date.now() - t0 < 1200)) await new Promise((r) => setTimeout(r, 100)); o.disconnect(); return true })()` }).catch(() => {})
+    scrolled = await C.call('/eval', { tab, js: onPage(pageStateDiff) }).catch(() => null)
+  }
+  await injectCheck(C, tab)
+  const src = await C.call('/eval', { tab, js: onPage(pageSource) })
+  fs.mkdirSync(st, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'page.html'), src.html.replace(/<\/head>/i, '<link rel="stylesheet" href="styles.css"></head>'))
+  const names = new Map()
+  for (const f of src.fonts.filter((x) => !x.failed)) {
+    const ext = (/\.(woff2?|ttf|otf)(?=[?#]|$)/i.exec(f.url) || ['.woff2'])[0], n = String(names.size + 1).padStart(2, '0') + '-' + safe(path.basename(f.url.split(/[?#]/)[0]).replace(/\.\w+$/, '')).slice(0, 40) + ext
+    fs.mkdirSync(path.join(dir, 'fonts'), { recursive: true }); fs.writeFileSync(path.join(dir, 'fonts', n), Buffer.from(f.b64, 'base64')); names.set(f.url, 'fonts/' + n)
+  }
+  for (const c of src.css) if (c.text) for (const [u, n] of names) c.text = c.text.split(u).join(n)
+  if (src.pics.some((x) => x.file)) for (const c of src.css) if (c.text) c.text = canvasRules(c.text)
+  fs.writeFileSync(path.join(dir, 'styles.css'), src.css.filter((c) => !c.failed).map((c) => '/* ' + c.from + ' */\n' + (c.media ? '@media ' + c.media + ' {\n' + c.text + '\n}' : c.text)).join('\n\n'))
+  for (const p of src.pics.filter((x) => x.file)) { fs.mkdirSync(path.join(dir, 'canvas'), { recursive: true }); fs.writeFileSync(path.join(dir, p.file), Buffer.from(p.b64, 'base64')) }
+  const states = [], notes = src.css.filter((c) => c.failed).map((c) => 'stylesheet not read: ' + c.from).concat(src.fonts.filter((f) => f.failed).map((f) => 'font not saved: ' + f.url))
+  if (scrolled && scrolled.changed.length) {
+    fs.writeFileSync(path.join(st, '00-after-scroll.json'), JSON.stringify({ control: 'scrolled to the end and back to the top', kind: 'scroll', changed: scrolled.changed }, null, 1) + '\n')
+    states.push({ file: '00-after-scroll.json', name: 'before and after scrolling the page; page.html is "after"', kind: 'scroll', added: 0, changed: scrolled.changedTotal })
+  }
+  let total = 0; const live = []
+  if (theirs) notes.push("states not opened: this is the person's tab — open the address in your own tab for them")
+  else {
+    const got = await C.call('/eval', { tab, js: onPage(pageStateTargets, { max: 80 }) }); total = got.total
+    const budget = Date.now() + 90000, quiet = (min, max) => C.call('/eval', { tab, js: onPage(pageStateQuiet, { min, max }) }).catch(() => {})
+    const home = await C.call('/eval', { tab, js: 'location.href.split("#")[0]' })
+    const press = (ref) => C.call('/eval', { tab, js: '(async () => { const e = document.querySelector(' + JSON.stringify(REF(ref)) + '); if (e) e.click(); await new Promise((r) => setTimeout(r, 200)); return !!e })()' })
+    for (const [i, x] of got.targets.entries()) {
+      if (Date.now() > budget) { notes.push('time limit: ' + (got.targets.length - i) + ' controls not opened'); break }
+      if (risky.test(x.name) || probeRisk.test(x.name)) { notes.push('skipped (risky click): ' + x.name); continue }
+      try {
+        const back = x.kind === 'tab' ? await C.call('/eval', { tab, js: '(() => { const e = document.querySelector(' + JSON.stringify(REF(x.ref)) + '), l = e.closest("[role=tablist]"), s = l && l.querySelector("[role=tab][aria-selected=true]"); if (!s) return null; if (!s.hasAttribute("data-mg")) s.setAttribute("data-mg", 1 + Math.max(0, ...[...document.querySelectorAll("[data-mg]")].map((y) => +y.getAttribute("data-mg") || 0))); return "@" + s.getAttribute("data-mg") })()' }) : null
+        await steps([{ scroll: x.ref }, { wait: 60 }]); await quiet(80, 900)
+        await C.call('/eval', { tab, js: onPage(pageStateMark) })
+        await steps([{ click: x.ref }]); await quiet(250, 900)
+        const on = REF(x.ref)
+        let d = await C.call('/eval', { tab, js: onPage(pageStateDiff, { on }) })
+        if (!d.added.length && d.changed.length < 2 && !d.url) { await sleep(400); d = await C.call('/eval', { tab, js: onPage(pageStateDiff, { on }) }) }
+        if (d.url) { notes.push('«' + x.name + '» changed the address to ' + d.url + ' — went back'); await C.call('/eval', { tab, js: 'history.back(), true' }); await sleep(1200); continue }
+        if (d.added.length || d.changed.length) {
+          const file = String(states.length + 1).padStart(2, '0') + '-' + safe(x.name).slice(0, 40) + '.json'
+          fs.writeFileSync(path.join(st, file), JSON.stringify(Object.assign({ control: x.name, kind: x.kind }, d), null, 1) + '\n')
+          states.push({ file, name: x.name, kind: x.kind, added: d.added.reduce((n, y) => n + y.html.length, 0), changed: d.changedTotal })
+          live.push(Object.assign({ kind: x.kind }, d))
+        }
+        if (back) await press(back)
+        else if (d.added.length || d.changed.length) {
+          await steps([{ key: 'Escape' }, { wait: 200 }])
+          if (await C.call('/eval', { tab, js: '(() => { const e = document.querySelector(' + JSON.stringify(REF(x.ref)) + '); return !!e && (e.getAttribute("aria-expanded") === "true" || !!(e.parentElement && e.parentElement.open)) })()' })) await press(x.ref)
+        }
+      } catch (e) { notes.push('«' + x.name + '»: ' + String(e.message).slice(0, 120)) }
+      if (journalCall.getStore()?.stopped) break
+      const now = await C.call('/eval', { tab, js: 'location.href.split("#")[0]' }).catch(() => home)
+      if (now !== home) { notes.push('after «' + x.name + '» the page went to ' + now + ' — reopened, ' + (got.targets.length - i - 1) + ' controls not opened'); await C.call('/goto', { url: home, tab }); break }
+    }
+    for (const x of Date.now() < budget && !journalCall.getStore()?.stopped ? got.hovers : []) try {
+      await steps([{ scroll: x.ref }, { wait: 700 }])
+      await C.call('/eval', { tab, js: onPage(pageStateMark) })
+      await steps([{ hover: x.ref }, { wait: 350 }])
+      const d = await C.call('/eval', { tab, js: onPage(pageStateDiff, { svg: true }) })
+      if (!d.added.length && !d.changed.length) continue
+      const file = String(states.length + 1).padStart(2, '0') + '-' + safe(x.name).slice(0, 40) + '.json'
+      fs.writeFileSync(path.join(st, file), JSON.stringify(Object.assign({ control: x.name, kind: 'hover' }, d), null, 1) + '\n')
+      states.push({ file, name: x.name + ' — one point per chart, the others work the same way', kind: 'hover', added: d.added.reduce((n, y) => n + y.html.length, 0), changed: d.changedTotal })
+    } catch (e) { notes.push('«' + x.name + '»: ' + String(e.message).slice(0, 120)) }
+    await C.call('/eval', { tab, js: onPage(pageStateDone) }).catch(() => {})
+  }
+  if (total > 80) notes.push(total + ' controls found, only the first 80 opened')
+  if (live.length) fs.writeFileSync(path.join(dir, 'index.html'), liveHtml(fs.readFileSync(path.join(dir, 'page.html'), 'utf8'), live))
+  const pics = src.pics.filter((x) => x.file).length, blank = src.pics.length - pics
+  if (pics) notes.push(pics + ' canvas saved as pictures (canvas/, <img data-was="canvas"> in page.html): a still of what was drawn, no motion')
+  if (blank) notes.push(blank + ' canvas gave no pixels (WebGL or not drawn yet) — shot them')
+  const kb = (f) => Math.round(fs.statSync(path.join(dir, f)).size / 1024) + ' KB'
+  return ['source: ' + dir + ' · ' + Math.round((Date.now() - t0) / 1000) + ' s' + (t.opened ? ' · tab ' + t.opened : ''),
+    'page.html ' + kb('page.html') + ' (live markup without scripts, addresses absolute) · styles.css ' + kb('styles.css') + ' (' + src.css.length + ' sheets) · fonts/ ' + names.size + ' · height ' + src.scroll,
+    live.length ? 'index.html — the same page, working: ' + live.length + ' menus, tabs and panels open and close as captured (small player inside, no site scripts). Not in it: search, forms, chart tooltips, items inside opened menus' : '',
+    states.length ? 'states/ — what each control changes: added markup and where it goes, attributes before and after (' + states.filter((x) => x.kind !== 'scroll' && x.kind !== 'hover').length + ' of ' + total + ' controls):' : 'states: none found',
+    ...states.map((x) => '  ' + x.file + ' · ' + x.kind + ' «' + x.name + '»' + (x.added ? ' · adds ' + x.added.toLocaleString('en') + ' chars' : '') + (x.changed ? ' · changes ' + x.changed : '')),
+    ...notes.map((n) => '⚠ ' + n)].filter(Boolean).join('\n')
+}
 async function pageShots(C, a, viaBridge, opened) {
   const vs = viewports(a, viaBridge), many = vs.length > 1
   const base = outFile(a.out, '_src-' + safe(a.name), '.html')
@@ -721,6 +826,8 @@ async function pageShots(C, a, viaBridge, opened) {
       results.push({ viewport: v, shots })
     } else results.push(Object.assign({ viewport: v || undefined }, await C.call('/page', b)))
   }
+  for (const x of results.flatMap((r) => r.shots || [r])) if (x.path) try { const h = fs.readFileSync(x.path, 'utf8'), c = h.replace(/\sdata-mg="\d+"/g, ''); if (c !== h) fs.writeFileSync(x.path, c) } catch (_e) {  }
+  if (tag && !opened) await C.call('/eval', { tab: a.tab, js: 'document.querySelectorAll("[data-mg-l]").forEach((e) => e.removeAttribute("data-mg-l"))' }).catch(() => {})
   const all = results.flatMap((r) => r.shots || [r])
   const failed = liftFailed(all)
   const out = many ? { results } : results[0]
@@ -762,14 +869,22 @@ async function doShot(C, a) {
   const results = []
   for (const v of vs) {
     const file = withW(base, v, many)
-    const prep = SHOT_PREP({ select: REF(a.select), from: REF(a.from), to: REF(a.to), full: a.full, padding: a.padding, hideFixed: a.hideFixed,
+    const prepAt = (top) => SHOT_PREP({ top, select: REF(a.select), from: REF(a.from), to: REF(a.to), full: a.full, padding: a.padding, hideFixed: a.hideFixed,
       hide: [].concat(a.hide || []).map(REF), rects: Object.fromEntries(Object.entries(a.rects || {}).map(([k, s]) => [k, REF(s)])), scale: a.scale })
-    const r = await C.call('/shot', { tab: a.tab, steps: sizeStep(v).concat(prepSteps(a.steps)), prep, scale: a.scale })
+    const r = await C.call('/shot', { tab: a.tab, steps: sizeStep(v).concat(prepSteps(a.steps)), prep: prepAt(0), scale: a.scale })
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, Buffer.from(r.png, 'base64'))
     const i = r.info || {}, c = i.clip || {}
+    const rest = []
+    if (i.cut && a.full && c.height) for (let top = c.height, more = true; more && rest.length < 8;) {
+      const q = await C.call('/shot', { tab: a.tab, steps: sizeStep(v), prep: prepAt(top), scale: a.scale }), qi = q.info || {}
+      if (!(qi.clip?.height > 0)) break
+      const f = file.replace(/\.png$/, '-part' + (rest.length + 2) + '.png')
+      fs.writeFileSync(f, Buffer.from(q.png, 'base64')); rest.push(f + ' (from y ' + Math.round(top) + ', ' + Math.round(qi.clip.height) + ' px)')
+      top += qi.clip.height; more = qi.cut
+    }
     results.push({ tabId: a.opened, path: file, px: Math.round(c.width * r.dpr) + '×' + Math.round(c.height * r.dpr), dpr: r.dpr, clip: c, rects: i.rects, window: i.window, url: i.url,
-      warnings: [i.cut ? 'the crop is over 16,000 px on a side — cut at the bottom' : '', i.hidden ? 'elements hidden: ' + i.hidden : ''].filter(Boolean) })
+      warnings: [rest.length ? 'taller than Chrome can shoot at once (16,000 px) — the rest is in ' + rest.join(', ') : i.cut ? 'the crop is over 16,000 px on a side — cut at the bottom' : '', i.hidden ? 'elements hidden: ' + i.hidden : ''].filter(Boolean) })
   }
   if (viaBridge) {
     let vis = null; try { vis = await C.call('/eval', { tab: a.tab, js: 'document.visibilityState' }) } catch (_e) {  }
@@ -787,10 +902,12 @@ async function doDuo(C, a) {
   return many ? { results } : results[0]
 }
 const EVAL_INLINE = 60000
+const unmark = (v) => typeof v === 'string' ? v.replace(/\sdata-mg(?:-[a-z]+)*=(?:"[^"<>]*"|\\"[^"<>\\]*\\")/g, '')
+  : Array.isArray(v) ? v.map(unmark) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unmark(x)])) : v
 async function doEval(C, a) {
   const v = await C.call('/eval', { js: a.js, tab: a.tab })
   try { injectWarn(pageInjection({ texts: stringsOf(v) })) } catch (_e) {  }
-  return v
+  return /data-mg|dataset\.mg/.test(a.js) ? v : unmark(v)
 }
 
 async function evalSized(C, a, js) {
@@ -896,6 +1013,7 @@ async function comparePixels(C, a, b, file) {
 }
 
 function compareText(r, full) {
+  if (r.visual) return r.visual
   if (r.map) {
     const lines = [r.map.text]
     if (full) for (const i of r.map.issues.slice(5)) lines.push('#' + i.id + ' ' + i.selector + ' — ' + i.prop + ' ' + i.stand + ' → ' + i.site)
@@ -1108,8 +1226,106 @@ async function doTransfer(C, a) {
     for (const t of opened) await C.call('/close', { tab: t, back: backOf.get(String(t)) }).catch(() => {})
   }
 }
+const visual = require('./lib/visual.js'), textFit = require('./lib/text-fit.js')
+const seenA = new Map(), SEEN_MS = 20 * 60000
+const localPage = (u) => { try { const h = new URL(u); return h.protocol !== 'http:' && h.protocol !== 'https:' || /^(localhost|.*\.(localhost|local|test)|127\..*|10\..*|192\.168\..*|\[.*\])$/.test(h.hostname) } catch (_e) { return true } }
+const keepStop = (pa, stop, was) => { const own = stop.own || (was ? was.own : []), at = (m) => stop.found.filter((f) => !!f.moves === m).map((f) => f.box); return { pa, own, moving: [...own, ...at(true)], firm: at(false) } }
+async function doVisual(C, a) {
+  if (!a.a || !a.b) throw new Error('compare: needs a and b')
+  if (Array.isArray(a.viewport)) throw new Error('compare: one viewport per call for a whole-page check')
+  const notes = [], opened = []
+  let srv, canvas
+  try {
+    const picture = (s) => {
+      const f = path.resolve(tilde(s.image)), buf = fs.readFileSync(f)
+      if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('compare: ' + f + ' is not a PNG')
+      const v = viewports({ viewport: a.viewport }, false)[0] || {}, w = v.width || 1440, k = buf.readUInt32BE(16) / w, h = Math.round(buf.readUInt32BE(20) / k)
+      if (Math.abs(k - Math.round(k * 2) / 2) > 0.001 || k < 0.5) throw new Error('compare: the picture is ' + buf.readUInt32BE(16) + ' px wide — that is not 1x, 1.5x, 2x or 3x of a ' + w + ' px window; pass viewport with the width of the design. One block of a site against its snippet: a: {tab}, b: {url}, selectors: {block: [on the site, \'[data-mokt-id="1"]\']}, shot: {select: [same two]}, pixels: true')
+      return { image: buf.toString('base64'), k, m: { h, w, vh: Math.min(v.height || 900, h), anchors: [] } }
+    }
+    const side = async (s, label) => {
+      if (!s.tab && !s.url) throw new Error('compare: ' + label + ' needs tab or url')
+      if (s.tab && !s.url && await personTab(C, s.tab)) { s = { ...s, tab: undefined, url: await C.call('/eval', { tab: s.tab, js: 'location.href' }) }; notes.push(label + " is the person's tab: compared a fresh copy of its address instead") }
+      const t = await aim(C, { ...s, viewport: s.viewport || a.viewport })
+      if (t.opened) opened.push(t.opened)
+      const bad = await loadProblem(C, t.tab)
+      if (bad) throw new Error('compare: ' + label + ' — ' + bad + '; nothing compared')
+      return { t, m: await evalSized(C, t, onPage(visual.pageAnchors)) }
+    }
+    if (a.b.image) throw new Error('compare: the picture goes to a, the page to b')
+    const key = a.a.url && !a.a.tab && !a.a.image && (!localPage(a.a.url) || process.env.MOKT_COMPARE_KEEP_LOCAL) ? JSON.stringify([a.a.url, a.a.viewport || a.viewport || 0, a.a.guest || a.guest || 0, await C.isBridge()]) : ''
+    for (const [k, v] of seenA) if (Date.now() - v.at > SEEN_MS || a.fresh && k === key) seenA.delete(k)
+    const old = seenA.get(key)
+    const A = a.a.image ? picture(a.a) : old ? { m: old.m } : await side(a.a, 'a'), B = await side(a.b, 'b'), vh = A.m.vh
+    if (old) notes.push('a is taken from the comparison ' + Math.max(1, Math.round((Date.now() - old.at) / 60000)) + ' min ago, only b was opened; if the site changed: fresh: true')
+    if (A.m.w !== B.m.w || (vh !== B.m.vh && !A.image)) throw new Error('compare: windows differ (' + A.m.w + '×' + vh + ' and ' + B.m.w + '×' + B.m.vh + ') — pass viewport')
+    const sh = visual.shifts(A.m, B.m)
+    const viaBridge = await C.isBridge(), size = (t) => sizeStep(viewports(t, viaBridge)[0])
+    const shoot = async (x, y, pause = 0, fast = false) => { const r = await C.call('/shot', { tab: x.t.tab, steps: size(x.t), prep: onPage(visual.pageStop, { y, pause, flat: !!A.image, fast }), scale: A.k || 1, quick: fast }); return { png: r.png, ...r.info } }
+    srv = require('node:http').createServer((_q, res) => { res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" }); res.end('<!doctype html><title>Mokt</title>') })
+    await new Promise((ok, no) => srv.once('error', no).listen(0, '127.0.0.1', ok))
+    const url = 'http://127.0.0.1:' + srv.address().port + '/'
+    canvas = await C.call('/open', { url })
+    if (A.image) await C.call('/eval', { tab: canvas.tabId, js: onPage(visual.loadPicture, { image: A.image }) })
+    const slice = async (y) => ({ png: await C.call('/eval', { tab: canvas.tabId, js: onPage(visual.slicePicture, { y, h: vh, k: A.k }) }), y, els: null })
+    const diff = (images, keep) => C.call('/eval', { tab: canvas.tabId, js: onPage(visual.diffStop, { images, url, keep, k: A.k }) })
+    const MAX = 40, n = Math.min(MAX, Math.max(1, Math.ceil(A.m.h / vh))), stops = [], kept = [], fits = [], fitted = new Set(), unread = []
+    let fitMs = 8000, fitLeft = 0
+    for (let i = 0; i < n; i++) {
+      const y = Math.max(0, Math.min(i * vh, A.m.h - vh))
+      const was = old && old.stops[i], yb = Math.max(0, y + sh.at(y, vh))
+      let [pa, pb] = await Promise.all([was ? was.pa : A.image ? slice(y) : shoot(A, y), shoot(B, yb, 0, !!was)])
+      let d = await diff([pa.png, pb.png], i)
+      const news = (bs, known) => bs.some((b) => !known.some((o) => visual.over(b, o) > 0.5 * b[2] * b[3]))
+      if (was && news(d.boxes, was.moving)) { pb = await shoot(B, yb); d = await diff([pa.png, pb.png], i) }
+      const stop = { ya: pa.y, yb: pb.y, ratio: d.ratio, keep: i, boxes: d.boxes, found: [] }
+      if (d.boxes.length) {
+        let own = was ? was.own : []
+        if (!was || news(d.boxes, [...was.moving, ...was.firm])) {
+          const [a2, b2] = await Promise.all([A.image || was ? pa : shoot(A, pa.y, 1200), shoot(B, pb.y, 1200)])
+          own = [...own, ...(a2 === pa ? [] : (await diff([pa.png, a2.png])).boxes), ...(await diff([pb.png, b2.png])).boxes]
+        }
+        stop.own = own
+        const own1 = (box) => own.some((o) => visual.over(box, o) > 0.3 * box[2] * box[3])
+        if (A.image) {
+          const live = d.boxes.filter(own1), boxes = d.boxes.filter((b) => !own1(b)), els = visual.touched(boxes, pb.els).filter((e) => !own1([e[2], e[3], e[4], e[5]]))
+          const got = els.length ? await C.call('/eval', { tab: canvas.tabId, js: onPage(visual.measureStop, { images: [pa.png, pb.png], rects: els.map((e) => [e[2], e[3], e[4], e[5], !!e[1]]), k: A.k }) }) : []
+          stop.found = visual.pictureFindings(boxes, els, got).concat(live.map((box) => ({ box, ...visual.label(box, pb.els, pb.els), moves: true })))
+          const t0 = Date.now()
+          if (boxes.length && fitMs > 0) {
+            const f = await textFit.fitTexts({ boxes, y: pa.y, png: pb.png, k: A.k, done: fitted, until: t0 + fitMs, page: (fn, arg) => C.call('/eval', { tab: B.t.tab, js: onPage(fn, arg) }), canvas: (fn, arg) => C.call('/eval', { tab: canvas.tabId, js: onPage(fn, arg) }), shot: (fn, arg) => C.call('/shot', { tab: B.t.tab, steps: [], prep: onPage(fn, arg), scale: A.k, quick: true }) })
+            fits.push(...f.fits); fitLeft += f.skipped; unread.push(...f.unread); fitMs -= Date.now() - t0
+          }
+        } else stop.found = visual.findings(d.boxes, pa.els, pb.els, own1)
+      }
+      if (key) kept.push(keepStop(pa, stop, was))
+      delete stop.own
+      stops.push(stop)
+    }
+    if (key) { seenA.delete(key); seenA.set(key, { at: old ? old.at : Date.now(), m: A.m, stops: kept }); if (seenA.size > 2) seenA.delete(seenA.keys().next().value) }
+    const rows = stops.filter((s) => s.found.some((f) => !f.moves)).sort((p, q) => q.ratio - p.ratio).slice(0, 8).sort((p, q) => p.ya - q.ya)
+    let file
+    if (rows.length) {
+      file = outFile(a.out, safe(a.name || 'compare'), '.png').replace(/\.png$/i, '') + '-pairs.png'
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, Buffer.from(await C.call('/eval', { tab: canvas.tabId, js: onPage(visual.composePairs, { rows }) }), 'base64'))
+    }
+    const cut = n * vh < A.m.h ? n * vh : 0
+    if (A.image) notes.push('a is a picture: boxes are named by the elements of b; sizes and colors are measured from pixels (drawn size — the glyphs or shape itself, not the CSS box); if a block is inserted or missing, everything below it differs — fix the top one first')
+    if (unread.length) notes.push('text not measured, its place in the picture is shifted or covered: ' + unread.slice(0, 5).join(', ') + (unread.length > 5 ? ' +' + (unread.length - 5) : '') + ' — fix positions and compare again')
+    if (fitLeft) notes.push('text fit stopped at its 8 s limit: ' + fitLeft + ' more text style' + (fitLeft > 1 ? 's' : '') + ' not tried — fix these and compare again')
+    const v = { a: A.m, b: B.m, stops, file, notes, cut, fits: fits.map(textFit.fitLine) }
+    return { visual: visual.visualText(v), same: !cut && A.m.h === B.m.h && stops.every((s) => !s.found.length), stops: stops.map(({ keep, boxes, ...s }) => s), fits: fits.length ? fits : undefined, file }
+  } finally {
+    if (canvas) await C.call('/close', { tab: canvas.tabId, back: canvas.back }).catch(() => {})
+    if (srv) srv.close()
+    if (a.a.image && a.b.tab && !opened.length) await C.call('/eval', { tab: a.b.tab, js: 'window.__mgFlat && window.__mgFlat()' }).catch(() => {})
+    for (const t of opened) await C.call('/close', { tab: t, back: backOf.get(String(t)) }).catch(() => {})
+  }
+}
 async function doCompare(C, a) {
-  if (!a.a || !a.b || (!a.selectors && !a.map)) throw new Error('compare: needs a, b and selectors (or map: true to pick pairs itself, or snippet: path of a returned snippet)')
+  if (a.pixels && !a.selectors && !a.map && !a.shot && !a.snippet) return doVisual(C, a)
+  if (!a.a || !a.b || (!a.selectors && !a.map)) throw new Error('compare: needs a, b and selectors (or pixels: true — the whole page by eye, or map: true to pick pairs itself, or snippet: path of a returned snippet)')
   if (a.pixels && !a.shot) throw new Error('compare: pixels requires shot')
   if (a.shot?.viewport !== undefined && a.viewport !== undefined && JSON.stringify(a.shot.viewport) !== JSON.stringify(a.viewport))
     throw new Error('compare: viewport and shot.viewport differ — pass one size, it is used for both the measurement and the shot')
@@ -1124,7 +1340,8 @@ async function doCompare(C, a) {
     const r = await doSpec(C, Object.assign({ selectors: pickSel(label === 'a' ? 0 : 1), props: a.props, steps: s.steps, vis: !!a.map }, s, { viewport: v }))
     let shot = null
     if (a.shot || (a.map && label === 'b')) {
-      shot = await doShot(C, { ...(a.shot || { full: true }), viewport: v, url: undefined, tab: r.tabId || s.tab, out: base + '-' + label + '.png' })
+      const sel = Array.isArray(a.shot?.select) ? { select: a.shot.select[label === 'a' ? 0 : 1] } : {}
+      shot = await doShot(C, { ...(a.shot || { full: true }), ...sel, viewport: v, url: undefined, tab: r.tabId || s.tab, out: base + '-' + label + '.png' })
     }
     return Object.assign(r, { shot: shot && shot.path, shotInfo: shot })
   }
@@ -1245,9 +1462,9 @@ async function extractRun(C, a) {
       }
     } finally { await C.call('/eval', { tab: a.tab, js: onPage(snippet.unmarkIds, {}) }).catch(() => {}) }
     const sn = await snippet.build(r, { select: a.select, name: a.name || 'block', file: outFile(a.out, safe(a.name || 'block'), '.mokt.html'),
-      credit: a.credit, viewport: v && (v.width || v), date: new Date(), states, stateDefs: [].concat(a.states || []) })
-    return { tabId: a.opened, path: sn.file, snippet: sn.id, size: r.size, kb: Math.round(sn.bytes / 1024), ...(a.revealKept ? { reveal: a.revealKept } : {}), ...(sn.states && sn.states.length > 1 ? { states: sn.states } : {}),
-      ...(sn.notEmbedded && sn.notEmbedded.length ? { notEmbedded: sn.notEmbedded } : {}), ...(r.stats.skippedSheets?.length ? { skippedSheets: r.stats.skippedSheets } : {}) }
+      credit: a.credit, switcher: a.switcher, viewport: v && (v.width || v), date: new Date(), states, stateDefs: [].concat(a.states || []) })
+    return { tabId: a.opened, path: sn.file, snippet: sn.id, size: r.size, kb: Math.round(sn.bytes / 1024), read: 'to read the block, call extract with the same select and view:"lean" — not the file', ...(a.revealKept ? { reveal: a.revealKept } : {}), ...(sn.states && sn.states.length > 1 ? { states: sn.states } : {}),
+      ...(sn.notEmbedded && sn.notEmbedded.length ? { notEmbedded: sn.notEmbedded } : {}), ...(r.stats.outside ? { outside: r.stats.outside } : {}), ...(r.stats.around ? { around: r.stats.around } : {}), ...(r.stats.skippedSheets?.length ? { skippedSheets: r.stats.skippedSheets } : {}) }
   }
   const file = outFile(a.out, 'extract-' + safe(a.name || 'block'), '.html')
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -1341,6 +1558,7 @@ async function doRestart(C, mode) {
     const is = i ? (i.mode === 'bridge' ? 'bridge' : 'auto') : null
     if (C.mode === 'attach') throw new Error('MOKT_MODE=attach: Mokt starts nothing itself — switch ir-capture on the port by hand')
     C.mode = want
+    if (want !== 'bridge') try { fs.rmSync(MODE_FILE, { force: true }) } catch (_e) {  }
     if (is !== want) {
       if (C.child) await C.stop()
       else if (await C.alive()) {
@@ -1356,6 +1574,7 @@ async function doRestart(C, mode) {
     } else log2.push(want === 'bridge' ? 'the bridge is already running' : 'Mokt\'s own Chrome is already running')
     if (want === 'bridge') {
       let i2 = null; try { C.infoAt = 0; i2 = await C.info() } catch (_e) {  }
+      for (let k = 0; remembered() && k < 35 && !(i2 && typeof i2.extension === 'string'); k++) { await sleep(1000); try { C.infoAt = 0; i2 = await C.info() } catch (_e) {  } }
       if (!(i2 && typeof i2.extension === 'string')) {
         const put = keyPut = keyToClipboard()
         const how = ' Put it as a separate last paragraph of your reply (a blank line before it, nothing after it), so it does not blend into the rest. No Mokt icon in their Chrome: ' + STORE + ' → Add to Chrome first. Then call tabs'
@@ -1378,7 +1597,7 @@ async function doRestart(C, mode) {
       if (await C.alive() && pid) { try { process.kill(+pid) } catch (_e) {  } await sleep(500) }
       const logFile = path.join(os.homedir(), '.mokt', 'bridge.log')
       fs.mkdirSync(path.dirname(logFile), { recursive: true })
-      const fd = fs.openSync(logFile, 'a')
+      const fd = openLog(logFile)
       spawn(process.execPath, argv, { cwd, detached: true, stdio: ['ignore', fd, fd] }).unref()
       for (let k = 0; k < 50 && !(await C.alive()); k++) await sleep(200)
       if (!(await C.alive())) throw new Error('ir-capture did not start — see ' + logFile)
@@ -1690,7 +1909,7 @@ const HANDLERS = {
     run: async (a) => { const C = cap(a), t = await aim(C, a); return { text: (t.opened ? 'tab ' + t.opened + '\n' : '') + scanText(await C.call('/scan', { tab: t.tab, steps: prepSteps(a.steps) })) } },
   },
   page: {
-    run: async (a) => { const C = cap(a), r = await doPage(C, a); const yours = await copyNote(C, a, r); return { text: compact(yours ? Object.assign({ yours }, r) : r) } },
+    run: async (a) => { const C = cap(a); if (a.source) return { text: await doSource(C, a) }; const r = await doPage(C, a); const yours = await copyNote(C, a, r); return { text: compact(yours ? Object.assign({ yours }, r) : r) } },
   },
   shot: {
     run: async (a) => {
@@ -1706,7 +1925,7 @@ const HANDLERS = {
   eval: {
     run: async (a) => {
       const v = await doEval(cap(a), a), text = typeof v === 'string' ? v : JSON.stringify(v)
-      if (text === undefined || text.length <= EVAL_INLINE) return { text: text === undefined ? 'null' : text }
+      if (text === undefined || (!a.out && text.length <= EVAL_INLINE)) return { text: text === undefined ? 'null' + (a.out ? ' (nothing to save: the script returned undefined)' : '') : text }
       let json = typeof v !== 'string'; if (!json) try { JSON.parse(v); json = true } catch (_e) {  }
       const file = outFile(a.out, 'eval-' + new Date().toISOString().replace(/[:.]/g, '-'), json ? '.json' : '.txt')
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -1793,11 +2012,11 @@ async function onMessage(m) {
         serverInfo: { name: 'mokt', title: 'Mokt', version: VERSION, websiteUrl: 'https://mokt.dev/', icons: [{ src: 'https://mokt.dev/icon-512.png', mimeType: 'image/png', sizes: ['512x512'] }] },
         instructions: 'Mokt («Мокт»; speech-to-text may write "mocked", «мокед»; «мокни сайт») — a design tool: local copies and screenshots of pages '
           + 'the user opens, to review a site, compare it with a layout or build a stand for developers. Copies stay on this machine; Mokt publishes nothing. '
-          + 'An offline stand of a page — call page: its file is the stand, do not rebuild it with your own scripts. To learn how a page is built, outline for structure; what is on screen — shot or act look:true. If only part of a request is possible, finish that part and say what is left. '
+          + 'An offline stand of a page — call page: its file is the stand, do not rebuild it with your own scripts. A copy whose menus and tabs must work — page source:true: its index.html already opens them, no site scripts; markup, CSS, fonts and every state are beside it for changes. Does it match — your page against a design PNG or the original site: compare pixels:true, one call instead of your own screenshot-and-diff scripts; again after fixes. To learn how a page is built, outline for structure; what is on screen — shot or act look:true. If only part of a request is possible, finish that part and say what is left. '
           + (toolset === 'copy'
             ? 'Copy set: tabs → open (pass its id as tab) → outline → page (HTML) / shot (PNG) → compare → close. guest:true — signed out. '
             : 'Order: tabs → open (pass its id as tab) → outline (structure, cheap; never read stand HTML in full) → page / shot (PNG) / duo. '
-              + 'act — clicks and hovers; eval — read data; spec / compare — stand vs site; extract — a block with CSS; try — our CSS on the site; '
+              + 'act — clicks and hovers; eval — read data; spec — CSS values; extract — a block with CSS; try — our CSS on the site; '
               + 'run — many pages in one call; close — your tab; similar — this element\'s component in the person\'s code (ask where first), verify candidates before reuse; "restart it" in a reply — call restart. guest: true — signed out. '
               + 'Hotspots and motion timings come by themselves (open/outline — summary, extract — the block, page — files next to the stand): take them, do not guess; deeper — probe. ')
           + 'Bridge replies flag what the person did in the tab; a tab they used is theirs — no scrolling or cleanup unless asked. Results: ' + OUT + '. Figma import is done by the Figma extension or the Mokt Figma plugin.',
@@ -1850,3 +2069,4 @@ process.stdin.on('data', (c) => {
   }
 })
 process.stdin.on('end', shutdown)
+if (main.mode === 'bridge') main.alive().then((up) => up || main.ensure()).catch((e) => log('bridge:', e.message))

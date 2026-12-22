@@ -158,6 +158,18 @@ Two ways, depending on what you need in Figma:
 
 ## 9. Compare a stand with the site
 
+**Does it look the same? One call.** Your page against the original site or a design PNG (a Figma export, 1x–3x of the window width):
+
+```json
+{"a":{"image":"design.png"},"b":{"url":"http://localhost:3000"},"viewport":{"width":1440,"height":900},"pixels":true}
+```
+
+For a site, `a` is `{"url":"https://…"}`. The reply lists where they differ and saves a side-by-side PNG: open it, fix, run it again
+(a repeat reuses the shots of the site and takes seconds; `fresh: true` shoots the site again). Videos on another frame are listed as `moving, not compared`.
+Against a picture Mokt also tries font-size, letter-spacing and weight on the text that differs and names the values that match (`font-size 30px → 32px,
+letter-spacing 0px → -0.8px — 0 px differ`): take them, do not search by hand.
+Do not write your own screenshot-and-diff script. For exact CSS values against a live page — below.
+
 The usual loop: go to the live site and compare it with the stand.
 
 1. `open` the site and the stand (`http://localhost:…`) — two `tabId`s.

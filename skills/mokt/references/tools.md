@@ -419,7 +419,9 @@ made it). With `tab` — the transfer check on the project page: per state `matc
   `<body>` classes (theme) go on the file's `<html>` and `<body>`;
 - the `.mg-extract` wrapper: the width of the parent's content (percentages and `calc(100% − …)` are computed as on the
   site), values inherited from ancestors (font, color, line height) and CSS variable values;
-- out of several matches, the visible block is taken.
+- out of several matches, the visible block is taken;
+- a digit-reel counter (`number-flow` and the like) comes as the text a person sees (`$10`), not as every digit of its
+  columns; styles added by other Chrome extensions (a custom cursor) are left out.
 
 **Reading the block without its weight — `view: "lean"`.** Returns the block's HTML and CSS like `inline: true`,
 but big inline SVG (`data-lean="V1"`), `data:` images (`data:image/png,…I1`) and long URLs (`…/hero.avif?…`, `srcset`
@@ -435,6 +437,8 @@ domains that cannot be read (CORS) are listed in `skippedSheets`.
 could not be embedded is listed in `notEmbedded`), no site scripts, a state switcher; the original stays on this
 computer for `compare snippet`. `states: [{"name":"Open","steps":[…]}, {"name":"Hover","hover":".buy"}]` — `steps`
 states are `<template>` copies, `hover` / `focus` / `active` are forced in the file. `credit: false` — no Mokt line.
+`switcher: false` — no state bar on the page: for a file placed as a finished mockup (a canvas, a project); states still
+open by address (`#open`). To read the block, call `extract` with the same `select` and `view: "lean"`, not the file.
 Recipe 15.
 
 ### `try`: try our CSS on the live site

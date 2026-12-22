@@ -476,7 +476,18 @@ async function setMetrics(cdp, m) {
   await cdp.send('Emulation.setDeviceMetricsOverride', m); cdp.appliedMetrics = key
   return true
 }
-function dropConn(id) { const c = conns.get(id); conns.delete(id); if (c) c.close() }
+const hung = new Set()
+const HUNG = 'the tab is stuck: a script on it never ends, and it could not be stopped. Close it (close) and open the page again'
+const alive = (cdp) => cdp.send('Runtime.evaluate', { expression: '1' }, 2000).then(() => true, () => false)
+async function unstick(cdp, id, e) {
+  if (!/^(Runtime|Input|DOM|Page)\.\w+: no response in/.test(e.message)) return e
+  if (await alive(cdp)) return new Error(e.message + '. The page itself is fine: what the script waited for never came. Split it into shorter commands')
+  await cdp.send('Runtime.terminateExecution', {}, 3000).catch(() => {})
+  if (await alive(cdp) || await alive(cdp)) return new Error(e.message + '. The script kept the page busy (an endless loop?), so Mokt stopped it. The tab works again, its state is kept')
+  hung.add(id)
+  return new Error(e.message + '. ' + HUNG)
+}
+function dropConn(id) { hung.delete(id); const c = conns.get(id); conns.delete(id); if (c) c.close() }
 
 async function openTab(wsUrl) {
   const cdp = await connect(wsUrl)
@@ -651,6 +662,7 @@ async function serve() {
     const scenario = (route === '/capture' && body.states && body.url) || (route === '/page' && body.url)
     const { t, fresh } = await tab(body.tab, scenario, body.tabId)
     const cdp = await tabConn(t)
+    if (hung.has(t.id)) { if (await alive(cdp)) hung.delete(t.id); else throw new Error(HUNG) }
     const back = fresh ? (await pages(chrome.port)).find((p) => p.id !== t.id) : null
     try {
       if (body.width) await setMetrics(cdp, { width: body.width, height: body.height || 900, deviceScaleFactor: body.dpr || 1, mobile: false })
@@ -693,7 +705,7 @@ async function serve() {
       if (route === '/shot') {
         if (body.url) await goto(cdp, body.url)
         for (const s of body.steps || []) await step(cdp, s)
-        await settle(cdp)
+        if (!body.quick) await settle(cdp)
         if (cdp.metrics) await setMetrics(cdp, cdp.metrics)
         const info = await evalRepl(cdp, body.prep || 'null')
         try {
@@ -719,7 +731,8 @@ async function serve() {
         return await runStates(cdp, plan, path.resolve(body.out || OUT), say)
       }
       throw new Error('unknown command: ' + route)
-    } finally {
+    } catch (e) { throw await unstick(cdp, t.id, e) }
+    finally {
       if (cdp.frozen) await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }).catch(() => {})
       if (fresh) dropConn(t.id)
       if (fresh) {
@@ -826,6 +839,7 @@ async function serve() {
           if (ext) ext.close()
           ext = conn; extVersion = version
           say('Mokt ' + version + ' connected')
+          try { fs.writeFileSync(path.join(path.dirname(KEY_FILE), 'mode'), 'bridge\n', { mode: 0o600 }) } catch (_e) {  }
           return
         }
         say('Mokt failed the key check — disconnecting'); conn.close(); return
@@ -845,7 +859,8 @@ async function serve() {
     if (BRIDGE_MODE) {
       say('ir-capture --bridge is waiting for commands on http://127.0.0.1:' + PORT + ' · captures go to ' + path.resolve(OUT))
       say('not starting Chrome: commands run through the Mokt extension in your own Chrome — it connects by itself within 30 s')
-      say('bridge key: ' + KEY + (KEY_NEW ? '  ← new: paste it once into the Mokt options (right-click the icon → Options)' : '  (same as in the Mokt options)'))
+      const shown = process.stdout.isTTY ? KEY : 'not shown here, it is in ~/.mokt/bridge-key'
+      say('bridge key: ' + shown + (KEY_NEW ? '  ← new: paste it once into the Mokt options (right-click the icon → Options)' : '  (same as in the Mokt options)'))
     } else {
       say('ir-capture is waiting for commands on http://127.0.0.1:' + PORT + ' · profile ' + chrome.dir + ' · captures go to ' + path.resolve(OUT))
       say('browse sites in the open Chrome window; to stop — Ctrl+C or curl -X POST -H "X-Mokt-Token: $(cat ~/.mokt/http-token)" localhost:' + PORT + '/stop')
