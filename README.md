@@ -3,10 +3,28 @@
 **See it. Mokt it.** Like a card, a menu or a button on some site? Point at it. Your AI agent takes just that piece,
 with its styles, fonts, hovers and open states, and brings it into your project.
 
-**The door, not the whole house.** Page savers keep the whole page in one file. That's great for an archive, but too
-much when you need one card. Click **Share with AI** in the Chrome extension, pick the element, paste it into your
-agent and say what you want. The agent opens the page, finds the element, clicks through its states and uses your own
-components where you already have them.
+## Point at it, don't describe it
+
+When you describe an element in words, the agent has to find it first. Point at it instead:
+
+1. In the [Mokt extension for Chrome](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh), click **Share with AI**.
+2. Hover the element. If only a part of it is highlighted, press ↑ to take the block around it, then click.
+3. Paste into your agent and add what you want: "take this card into my project", "make mine look like this".
+
+The agent gets the page address and the exact element, so it goes straight there. You need both the extension and the
+Mokt plugin or MCP server.
+
+One example, Sonnet 5.6 and a pricing card from a live page, one run each:
+
+| | Time | Cost |
+|---|---|---|
+| Described in words, without Mokt | 5 min 32 s | $0.40 |
+| Described in words, with Mokt | 1 min 26 s | $0.31 |
+| Pointed at, with Mokt | 31 s | $0.13 |
+
+Times vary between runs, and other elements will differ.
+
+## What else it does
 
 **Your AI says it's done. Mokt shows what's still wrong.** The discrepancy map compares your build with the
 original or the live site and names what still differs — up to five places, numbered on a screenshot, in plain words:
@@ -25,7 +43,8 @@ without waiting for rebuilds, then your agent brings every change back into the 
 
 And everything around it:
 
-- a block or a whole page with its real styles, fonts, images, hovers, menus and pop-ups — not a screenshot to guess from;
+- a block or a whole page with its real styles, fonts and images; menus and tabs can keep working in the saved page;
+- your page compared with the original or with a picture of the design, in one request;
 - PNGs of a page, a block or a modal apart from its background, at the width you need;
 - a map of how a page is built and what appears on hover, cheap enough for the agent to read first;
 - a warning when the page you are about to copy is already your own project.
@@ -37,7 +56,7 @@ Mokt runs on your computer, with no servers of its own: captures stay with you.
 | You want to | Get |
 |---|---|
 | Give your AI agent (Claude Code, Cowork, Codex, Gemini, Antigravity) a designer's eye | [Mokt for Claude](plugins/mokt) |
-| Capture sites by hand in Chrome, or let the agent work in your own Chrome | [Mokt for Chrome](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh) |
+| Point at an element for your agent, capture sites by hand, or let the agent work in your own Chrome | [Mokt for Chrome](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh) |
 | Move layouts between Figma and the web | Mokt for Figma — coming soon |
 
 ## Mokt for Claude — quick start

@@ -2,6 +2,8 @@
 
 Mokt gives Claude a designer's eye for the interfaces you build together:
 
+- **point at an element** — click **Share with AI** in the Mokt Chrome extension, pick a card, a menu or a button and
+  paste it to Claude: it goes straight to that element and takes it with its styles and states;
 - **the discrepancy map** — what still differs between your build and the
   original, numbered on a screenshot, in plain words; differences you mark as intended stay accepted;
 - **your own components first** — point at an element and Mokt finds the closest component in your code, with
@@ -19,6 +21,7 @@ The plugin adds two things to Claude:
 
 ## Try it
 
+- Paste what **Share with AI** copied and add: "Take this card into my project."
 - "Compare my local build with the design at https://example.com and show me what's still wrong."
 - "Find this card in my project and reuse it instead of writing a new one."
 - "Take the pricing block out as a snippet — I want to tweak spacing without rebuilding."
@@ -29,7 +32,7 @@ The plugin adds two things to Claude:
 
 - **Node.js 22 or newer** — runs the MCP server (no npm packages, nothing else is downloaded).
 - **Google Chrome** — installed as usual. macOS, Windows and Linux.
-- Optional: the [Mokt Chrome extension](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh), so Claude can work in your own Chrome. A Figma plugin is coming soon. Mokt for Claude works without them.
+- Optional: the [Mokt Chrome extension](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh), so you can point at elements and Claude can work in your own Chrome. A Figma plugin is coming soon. Mokt for Claude works without them.
 
 Works in Claude Code and in Cowork running on your computer. In the claude.ai web chat only the skill loads:
 the MCP server needs your computer.
