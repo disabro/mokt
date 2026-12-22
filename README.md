@@ -16,7 +16,7 @@ Mokt plugin or MCP server.
 
 ## Tested on ten models
 
-Each model saved the same pricing card from GitHub as an HTML file with and without Mokt, two or three runs each so far.
+Each model saved the same pricing card from GitHub as an HTML file with and without Mokt, three runs each.
 A copy is exact when a script finds no difference from the live page in 10 checks.
 
 | Model | Time without Mokt | Time with Mokt | Exact copies without | Exact copies with |
@@ -26,14 +26,14 @@ A copy is exact when a script finds no difference from the live page in 10 check
 | Sonnet 5.6 | 3 min 44 s | 54 s | 2 of 3 | 3 of 3 |
 | Opus 5.5 | 3 min 02 s | 36 s | 0 of 3 | 3 of 3 |
 | Opus 5.6 | 3 min 40 s | 1 min 01 s | 3 of 3 | 3 of 3 |
-| Fable 5.2 | 6 min 38 s | 34 s | 2 of 2 | 2 of 2 |
-| GPT-6 Luna | 29 s | 32 s | 0 of 2 | 0 of 2 |
-| GPT-6.1 Terra | 42 s | 25 s | 0 of 2 | 2 of 2 |
-| GPT-6.2 Sol | 22 s | 1 min 33 s | 0 of 2 | 2 of 2 |
-| GPT-6.3 Astra | 1 min 46 s | 1 min 33 s | 0 of 2 | 1 of 2 |
+| Fable 5.2 | 5 min 25 s | 33 s | 3 of 3 | 3 of 3 |
+| GPT-6 Luna | 29 s | 28 s | 0 of 3 | 0 of 3 |
+| GPT-6.1 Terra | 43 s | 28 s | 0 of 3 | 3 of 3 |
+| GPT-6.2 Sol | 37 s | 2 min 02 s | 0 of 3 | 3 of 3 |
+| GPT-6.3 Astra | 1 min 54 s | 1 min 26 s | 0 of 3 | 1 of 3 |
 
-Mokt did not always help: Sonnet 5.5 was slower with it and exact in 1 of 3 runs, and GPT-6 Luna in 0 of 2.
-GPT-6.2 Sol once declined to copy the card without Mokt, and in two runs Sol and Astra had Mokt but did not use it. Those runs are counted too.
+Mokt did not always help: Sonnet 5.5 was slower with it and exact in 1 of 3 runs, and GPT-6 Luna in 0 of 3.
+GPT-6.2 Sol declined to make an exact copy in two runs without Mokt. With Mokt connected, Sol and Astra did not call it in two of their three runs each. Those runs are counted too.
 Mokt 1.1.3, December 2026, median time.
 [Full results](https://mokt.dev/benchmark/), with cost and tokens.
 
