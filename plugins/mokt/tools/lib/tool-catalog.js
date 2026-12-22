@@ -91,10 +91,10 @@ const TOOLS = [
   },
   {
     name: 'page',
-    description: 'Save an offline stand of the current tab (omit url) or a URL as HTML: CSS, fonts and images, no site scripts. shots: several states per load. Also writes hotspots, .motion.txt and .losses.json (what differs from the live page). Example: {"name":"home","url":"https://example.com"}',
+    description: 'Save an offline stand of the current tab (omit url) or a URL as HTML: CSS, fonts and images, no site scripts. shots: several states per load. Also writes hotspots, .motion.txt and .losses.json (differences). Example: {"name":"home","url":"https://example.com"}',
     inputSchema: {
       type: 'object',
-      properties: { name: { type: 'string', description: 'File name' }, url: { type: 'string', description: 'Page to save; omit for the tab' }, tab: TAB, reveal: REVEAL, steps: STEPS, viewport: VIEWPORT, guest: GUEST, shots: { type: 'array', description: '[{"name":"open","steps":[{"click":"@7"}]}]', items: { type: 'object' } }, losses: { type: 'boolean', description: 'false: skip loss check' }, probe: { type: 'boolean', description: 'hover walk' }, assets: { type: 'string', enum: ['inline', 'files'], description: 'files: resources beside the HTML, smaller file' }, network: { type: 'boolean', description: 'log site requests to .network.json' }, motion: MOTION, out: OUT_P },
+      properties: { name: { type: 'string', description: 'File name' }, url: { type: 'string', description: 'Page to save; omit for the tab' }, tab: TAB, reveal: REVEAL, steps: STEPS, viewport: VIEWPORT, guest: GUEST, shots: { type: 'array', description: '[{"name":"open","steps":[{"click":"@7"}]}]', items: { type: 'object' } }, source: { type: 'boolean', description: 'A copy whose menus and tabs work: index.html, ready to open; beside it clean page.html, styles.css and a file per state, to rebuild' }, losses: { type: 'boolean', description: 'false: skip loss check' }, probe: { type: 'boolean', description: 'hover walk' }, assets: { type: 'string', enum: ['inline', 'files'], description: 'files: resources beside the HTML, smaller file' }, network: { type: 'boolean', description: 'log site requests to .network.json' }, motion: MOTION, out: OUT_P },
       required: ['name'],
     },
   },
@@ -115,17 +115,17 @@ const TOOLS = [
   },
   {
     name: 'eval',
-    description: 'Read tab data with awaited JS (window, document, fetch, storage); change the page only if asked. Own Chrome has none of the person\'s sign-ins. Over 60,000 characters: saved to out, path returned. Example: {"tab":412,"js":"document.title"}',
+    description: 'Read tab data with awaited JS (window, document, fetch, storage); change the page only if asked. With out, or over 60,000 characters: saved to a file, its start returned. Example: {"tab":412,"js":"document.title"}',
     inputSchema: { type: 'object', properties: { js: { type: 'string', description: 'Awaited JS; its value is returned' }, tab: TAB, guest: GUEST, out: OUT_P }, required: ['js'] },
   },
   {
     name: 'duo',
-    description: 'Bridge only. Split a modal from the page: background.png (dimming kept), background-clean.png, modal.png (transparent, with shadow), block.png, layout.json (box, radii, buttons). Example: {"select":".modal","name":"signup","tab":412}',
+    description: 'Bridge only. Split a modal from the page: background.png (dimmed), background-clean.png, modal.png (transparent), block.png, layout.json. Example: {"select":".modal","name":"signup","tab":412}',
     inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N from outline' }, name: { type: 'string', description: 'File name' }, tab: TAB, steps: STEPS, viewport: VIEWPORT, scale: { type: 'string', description: '1x–4x; when viewport.dpr is not given' }, out: OUT_P }, required: ['select', 'name'] },
   },
   {
     name: 'hotspots',
-    description: 'Find hover reveals, tooltips and disclosures without interacting, with @N. Also in open, outline, page, extract. Example: {"tab":412,"within":"nav"}',
+    description: 'Find hover reveals, tooltips and disclosures without interacting, with @N. Example: {"tab":412,"within":"nav"}',
     inputSchema: { type: 'object', properties: { url: URL_P, tab: TAB, within: { type: 'string', description: 'Only inside this block' }, styling: { type: 'boolean', description: 'Also list hover restyles' }, max: { type: 'number', description: 'Result limit' }, guest: GUEST } },
   },
   {
@@ -135,28 +135,28 @@ const TOOLS = [
   },
   {
     name: 'probe',
-    description: 'Real mouse hover on each "hover reveals" hotspot; reports what appeared. click skips risky ones (delete, buy); in the person\'s tab it stops after the first. Example: {"tab":412,"limit":5}',
+    description: 'Hover each "hover reveals" hotspot; reports what appeared. click skips risky ones; in the person\'s tab it stops after the first. Example: {"tab":412,"limit":5}',
     inputSchema: { type: 'object', properties: { url: URL_P, tab: TAB, limit: { type: 'number', description: 'Hotspots, default 12' }, click: { type: 'boolean', description: 'Also open disclosures, one click each' }, shots: { type: 'boolean', description: 'PNG per hotspot' }, guest: GUEST, out: OUT_P } },
   },
   {
     name: 'freeze',
-    description: 'Bridge only. Keep popups, tooltips and hover menus open. Block events and pause timers, rAF, animations and video. A setInterval started before the freeze is not stopped. Example: {"tab":412}',
+    description: 'Bridge only. Keep popups, tooltips and hover menus open. Pauses events, timers, animations and video, except a setInterval started earlier. Example: {"tab":412}',
     inputSchema: { type: 'object', properties: { tab: TAB, on: { type: 'boolean', description: 'false releases' } } },
   },
   {
     name: 'spec',
-    description: 'Measure elements: box, font, colors, padding, border, radius, flex/grid, gap, shadow, opacity, text. Example: {"tab":412,"selectors":["h1",".cta"]}',
+    description: 'Measure elements: box, font, colors, spacing, border, radius, layout, shadow, opacity, text. Example: {"tab":412,"selectors":["h1",".cta"]}',
     inputSchema: { type: 'object', properties: { selectors: { description: 'List or {name: selector}', anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'object' }] }, props: { type: 'array', items: { type: 'string' }, description: 'Extra CSS properties' }, url: URL_P, tab: TAB, steps: STEPS, viewport: VIEWPORT, guest: GUEST }, required: ['selectors'] },
   },
   {
     name: 'compare',
-    description: 'Compare site a and stand b: differences, values site → stand. map:true without selectors pairs elements itself. snippet: path — changes in a returned snippet; with tab — transfer check on the project page. Example: {"a":{"url":"https://example.com"},"b":{"tab":412},"selectors":["h1"]}',
-    inputSchema: { type: 'object', properties: { a: { type: 'object', description: 'Site: {tab} or {url}' }, b: { type: 'object', description: 'Stand: {tab} or {url}' }, selectors: { description: 'List; {name:["site","stand"]} when they differ', anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'object' }] }, props: { type: 'array', items: { type: 'string' }, description: 'Extra CSS properties' }, viewport: VIEWPORT, tolerance: { type: 'number', description: 'px, default 0.5' }, positions: { type: 'boolean', description: 'Add coordinates' }, shot: { type: 'object', description: 'Save both PNGs' }, pixels: { type: 'boolean', description: 'Add a diff PNG' }, map: { type: 'boolean', description: 'Coverage, changes, numbered frames on a PNG' }, select: { description: 'map without selectors: CSS of the area to compare, or [site, stand]' }, transfer: { type: 'boolean', description: 'Block moved stand→code: a reference, b component; places to check + pairs PNG' }, accept: { description: 'Map numbers or selectors kept on purpose; "none" clears' }, snippet: { type: 'string', description: 'Returned *.mokt.html' }, tab: TAB, full: { type: 'boolean', description: 'all differences and measurements' }, guest: GUEST, out: OUT_P }, required: [] },
+    description: 'Compare site a and stand b: differences, values site → stand. pixels:true without selectors — whole page by eye: where they differ and a side-by-side PNG; no diff script of your own needed. map:true without selectors pairs elements itself (CSS values). snippet: path — changes in a returned snippet; with tab — transfer check. Example: {"a":{"url":"https://example.com"},"b":{"tab":412},"selectors":["h1"]}',
+    inputSchema: { type: 'object', properties: { a: { type: 'object', description: 'Site: {tab} or {url}; with pixels also {image:"design.png"} — a mockup; its font size, spacing and weight are fitted for you' }, b: { type: 'object', description: 'Stand: {tab} or {url}' }, selectors: { description: 'List; {name:["site","stand"]} when they differ', anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'object' }] }, props: { type: 'array', items: { type: 'string' }, description: 'Extra CSS properties' }, viewport: VIEWPORT, tolerance: { type: 'number', description: 'px, default 0.5' }, positions: { type: 'boolean', description: 'Add coordinates' }, shot: { type: 'object', description: 'Save both PNGs; select may be [site, stand]' }, pixels: { type: 'boolean', description: 'Alone: whole page. With shot: a diff PNG' }, fresh: { type: 'boolean', description: 'pixels: reshoot site a' }, map: { type: 'boolean', description: 'Coverage, changes, numbered frames on a PNG' }, select: { description: 'map without selectors: CSS of the area to compare, or [site, stand]' }, transfer: { type: 'boolean', description: 'Block moved stand→code: a reference, b component' }, accept: { description: 'Map numbers or selectors kept on purpose; "none" clears' }, snippet: { type: 'string', description: 'Returned *.mokt.html' }, tab: TAB, full: { type: 'boolean', description: 'all differences and measurements' }, guest: GUEST, out: OUT_P }, required: [] },
   },
   {
     name: 'extract',
-    description: 'One block to study or rebuild with your components: editable HTML and CSS, with hover styles, fonts and animations; asset URLs stay absolute. view:"lean" — a lighter overview to read. snippet:true — one offline file to hand off or polish, with states. Example: {"tab":412,"select":"@7","name":"card"}',
-    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N' }, name: { type: 'string', description: 'File name' }, url: URL_P, tab: TAB, reveal: REVEAL_X, steps: STEPS, viewport: VIEWPORT, inline: { type: 'boolean', description: 'Return HTML and CSS in the reply' }, view: { type: 'string', enum: ['lean'], description: 'lean: overview to read — big SVG, data: images and long URLs as refs; files stay full' }, snippet: { type: 'boolean', description: 'One offline *.mokt.html; original kept to compare the returned file' }, states: { type: 'array', items: { type: 'object' }, description: 'snippet: [{"name":"Open","steps":[…]},{"name":"Hover","hover":".btn"}]' }, credit: { type: 'boolean', description: 'snippet: false drops "Made with Mokt MCP"' }, scroll: SCROLL_P, guest: GUEST, motion: MOTION, out: OUT_P }, required: ['select'] },
+    description: 'One block to study or rebuild with your components: editable HTML and CSS, with hover styles, fonts and animations. view:"lean" — a lighter overview. snippet:true — one offline file to hand off or polish, with states. Example: {"tab":412,"select":"@7","name":"card"}',
+    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N' }, name: { type: 'string', description: 'File name' }, url: URL_P, tab: TAB, reveal: REVEAL_X, steps: STEPS, viewport: VIEWPORT, inline: { type: 'boolean', description: 'Return HTML and CSS in the reply' }, view: { type: 'string', enum: ['lean'], description: 'lean: overview to read — big SVG, data: images and long URLs as refs; files stay full' }, snippet: { type: 'boolean', description: 'One offline *.mokt.html; original kept to compare the returned file' }, states: { type: 'array', items: { type: 'object' }, description: 'snippet: [{"name":"Open","steps":[…]},{"name":"Hover","hover":".btn"}]' }, credit: { type: 'boolean', description: 'snippet: false drops "Made with Mokt MCP"' }, switcher: { type: 'boolean', description: 'snippet: false — no state bar; states open by #name' }, scroll: SCROLL_P, guest: GUEST, motion: MOTION, out: OUT_P }, required: ['select'] },
   },
   {
     name: 'try',
@@ -165,7 +165,7 @@ const TOOLS = [
   },
   {
     name: 'restart',
-    description: 'Restart ir-capture (and reload a newer extension in bridge mode) when a response says "restart it". newKey replaces a leaked bridge key. The MCP server keeps running. Example: {}',
+    description: 'Restart ir-capture when a response says "restart it"; in bridge mode also reloads a newer extension. newKey replaces a leaked key. Example: {}',
     inputSchema: { type: 'object', properties: { guest: GUEST, mode: { type: 'string', enum: ['bridge', 'own'], description: '"bridge": user Chrome with sign-ins via extension. "own": separate Mokt Chrome.' }, newKey: { type: 'boolean', description: 'Replace a leaked bridge key' } } },
   },
   {

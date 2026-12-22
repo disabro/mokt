@@ -58,7 +58,7 @@ function skeleton(o) {
   }
   if (!root) return null
   let k = 0
-  const skip = /^(SCRIPT|STYLE|TEMPLATE|MOKT-BAR|NOSCRIPT)$/
+  const skip = /^(SCRIPT|STYLE|TEMPLATE|MOKT-BAR|MOKT-PART|NOSCRIPT)$/
   const walk = (e) => {
     e.setAttribute('data-mskel', String(++k))
     if (o.attr && o.fill && !e.getAttribute(o.attr)) e.setAttribute(o.attr, 'n' + k)
@@ -88,10 +88,10 @@ function idsInfo(o) {
   const name = (e) => { const t = e.childElementCount ? '' : e.textContent.trim().replace(/\s+/g, ' ').slice(0, 24); return e.tagName.toLowerCase() + (e.classList[0] ? '.' + e.classList[0] : '') + (t ? ' «' + t + '»' : '') }
   const all = [...(box.matches('[' + o.attr + ']') ? [box] : []), ...box.querySelectorAll('[' + o.attr + ']')]
   for (const e of all) {
-    const i = e.getAttribute(o.attr); sel[i] = '[' + o.attr + '="' + i + '"]'; label[i] = name(e); leaf[i] = !e.childElementCount
+    const i = e.getAttribute(o.attr); sel[i] = '[' + o.attr + '="' + i + '"]'; label[i] = name(e); leaf[i] = ![...e.children].some((c) => c.tagName !== 'MOKT-PART')
     const p = e.parentElement && e.parentElement.closest('[' + o.attr + ']'); if (p && box.contains(p)) parent[i] = p.getAttribute(o.attr)
   }
-  const added = [...box.querySelectorAll('*')].filter((e) => !e.hasAttribute(o.attr) && !/^(SCRIPT|STYLE|TEMPLATE|MOKT-BAR)$/.test(e.tagName)
+  const added = [...box.querySelectorAll('*')].filter((e) => !e.hasAttribute(o.attr) && !/^(SCRIPT|STYLE|TEMPLATE|MOKT-BAR|MOKT-PART)$/.test(e.tagName)
     && (e.parentElement === box || e.parentElement.hasAttribute(o.attr)))
     .map((e) => { const p = e.previousElementSibling, q = e.parentElement.getAttribute(o.attr); return { text: name(e), after: p && p.getAttribute(o.attr), in: q } })
   return { sel, label, leaf, parent, added }
@@ -114,7 +114,7 @@ function cleanHtml(html, base) {
     const s = /data-mokt-srcset=("|')([^"']*)\1/.exec(tag)
     if (!s) return tag
     const t = tag.replace(/\sdata-mokt-srcset=("|')[^"']*\1/, '')
-    return /\ssrc\s*=/.test(t) ? t.replace(/(\ssrc\s*=\s*)("|')[^"']*\2/, '$1$2' + s[2] + '$2') : t.replace(/^<img/i, '<img src="' + s[2] + '"')
+    return /\ssrc\s*=/.test(t) ? t.replace(/(\ssrc\s*=\s*)("|')[^"']*\2/, (m, a, q) => a + q + s[2] + q) : t.replace(/^<img/i, () => '<img src="' + s[2] + '"')
   })
   return { html: out, elements: new Set([...out.matchAll(/data-mokt-id="(\d+)"/g)].map((m) => m[1])).size }
 }
@@ -153,7 +153,7 @@ function forceCss(css, kinds) {
   return out.join('\n')
 }
 
-function barScript(states, note) {
+function barScript(states, note, bar = true) {
   return '<script>\n(() => {\n'
     + '  const S = ' + JSON.stringify(states) + ', NOTE = ' + JSON.stringify(note) + '\n'
     + '  const box = document.querySelector(".mg-extract"), base = box.innerHTML\n'
@@ -164,10 +164,10 @@ function barScript(states, note) {
     + '    box.innerHTML = tpl ? tpl.innerHTML : base\n'
     + '    if (st.force) for (const e of box.querySelectorAll(st.select)) e.classList.add("mokt-" + st.force)\n'
     + '    if (window.__moktFill) window.__moktFill(box)\n'
-    + '    for (const b of chips) b.toggleAttribute("data-on", b.textContent === st.name)\n'
+    + (bar ? '    for (const b of chips) b.toggleAttribute("data-on", b.textContent === st.name)\n' : '')
     + '    document.documentElement.setAttribute("data-mokt-state", st.name)\n'
     + '  }\n'
-    + '  const host = document.createElement("mokt-bar"), sh = host.attachShadow({ mode: "open" })\n'
+    + (bar ? '  const host = document.createElement("mokt-bar"), sh = host.attachShadow({ mode: "open" })\n'
     + '  sh.innerHTML = "<style>:host{position:fixed;top:8px;right:8px;z-index:2147483647;font:12px/1 -apple-system,system-ui,sans-serif}'
     + 'div{display:flex;gap:2px;padding:3px;background:rgba(30,30,30,.85);border-radius:999px;align-items:center}'
     + 'button{all:unset;cursor:pointer;color:#ccc;padding:5px 9px;border-radius:999px}button[data-on]{background:#6080ff;color:#fff}'
@@ -176,7 +176,7 @@ function barScript(states, note) {
     + '  if (S.length > 1) for (const st of S) { const b = document.createElement("button"); b.textContent = st.name; b.addEventListener("click", () => { location.hash = slug(st.name) }); row.append(b); chips.push(b) }\n'
     + '  const i = document.createElement("button"); i.textContent = "ⓘ"; i.title = "About this file"; row.append(i)\n'
     + '  i.addEventListener("click", () => { const p = sh.querySelector("p"); if (p) p.remove(); else { const q = document.createElement("p"); q.textContent = NOTE; sh.append(q) } })\n'
-    + '  document.body.append(host)\n'
+    + '  document.body.append(host)\n' : '')
     + '  addEventListener("hashchange", () => set(location.hash.slice(1)))\n'
     + '  set(location.hash.slice(1))\n'
     + '})()\n</script>\n'
@@ -202,7 +202,8 @@ async function build(r, opt = {}) {
   let css = keep.join('\n')
   const kinds = [...new Set(forced.map((s) => s.force))]
   const forcedCss = forceCss(css, kinds)
-  if (forcedCss) css += '\n\n/* states without the mouse: .mokt-hover, .mokt-focus, .mokt-active (switcher at the top right) */\n' + forcedCss
+  const bar = opt.switcher !== false && !(opt.credit === false && !(opt.states || []).length)
+  if (forcedCss) css += '\n\n/* states without the mouse: .mokt-hover, .mokt-focus, .mokt-active' + (bar ? ' (switcher at the top right)' : '') + ' */\n' + forcedCss
   const urls = [...new Set([...cssUrls(css), ...cssUrls(faces.join('\n')), ...htmlUrls.map((u) => u.split('#')[0])])]
   const res = await fetchAll(urls, opt.fetcher || defaultFetch)
   const key = new Map(); let k = 0
@@ -259,7 +260,7 @@ async function build(r, opt = {}) {
     + '<!-- ── Design: styles of the block ── -->\n<style>\n' + css + '\n</style>\n'
     + '<!-- ── Component ── -->\n<body' + (r.bodyAttrs ? ' ' + r.bodyAttrs : '') + '>\n<div class="mg-extract">' + htmls[0] + '</div>\n'
     + (snap.length ? '<!-- ── States: the same block in other states ── -->\n' + snap.map((s, i) => '<template data-mokt-state="' + esc(s.name) + '">' + htmls[i + 1] + '</template>\n').join('') : '')
-    + '<!-- ── Resources: embedded fonts and images (no network), state switcher ── -->\n'
+    + '<!-- ── Resources: embedded fonts and images (no network)' + (bar ? ', state switcher' : '') + ' ── -->\n'
     + (resources.length ? '<style>\n' + resources.join('\n') + '\n</style>\n' : '')
     + (syms.length ? '<svg xmlns="http://www.w3.org/2000/svg" style="display:none">\n' + syms.join('\n') + '\n</svg>\n' : '')
     + (imgs.length ? '<script>\n(() => { const R = ' + JSON.stringify(Object.fromEntries(imgs)) + '\n'
@@ -267,7 +268,7 @@ async function build(r, opt = {}) {
       + '  const [k, f] = e.getAttribute("data-mokt-res-" + a).split("#"); const v = R[k] + (f ? "#" + f : "")\n'
       + '  if (a === "xhref") e.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", v); else e.setAttribute(a, v) } }\n'
       + 'window.__moktFill(document) })()\n</script>\n' : '')
-    + barScript(barStates, note)
+    + (bar || withStates ? barScript(barStates, note, bar) : '')
   const dir = path.dirname(opt.file)
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(opt.file, doc)

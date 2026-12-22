@@ -56,6 +56,12 @@ changes size. So open and freeze **in one command**, as steps:
 - Next to the stand — `_src-<name>.hotspots.txt`: the hotspot map. What appears on hover — `probe: true` on
   `page`, or the `probe` tool (slow: about 20 s on a big page).
 - Compare the stand with the site by style — `compare` (the response lists only differences).
+- One element is enough (a card, a menu, a button) → `extract` it, not the whole page. An `around` line in the reply
+  names lines drawn by its neighbours: add them only if the person wants them.
+- A copy where menus and tabs must work → `page` with `source: true`, then open its `index.html`. Search, forms and
+  chart tooltips do not work in it — say so instead of rebuilding them unasked.
+- The whole page by eye → `compare {a, b, pixels: true}`; a design as a picture → `a: {image: "design.png"}`. No diff
+  script of your own. When it reports no differences, stop checking and tell the person what was not checked.
 - A block from the site into a stand one-to-one — `extract` (the block's HTML and CSS, CDN sheets included).
 
 ## Traps

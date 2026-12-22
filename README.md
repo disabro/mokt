@@ -1,8 +1,12 @@
 # Mokt
 
-**See it. Mokt it.** Mokt is a design tool for people who build interfaces with AI agents. Agents already click
-and take screenshots; what they lack is a designer's eye. Mokt gives them one: the real design of a page, the
-components you already have, and exact facts about what still differs.
+**See it. Mokt it.** Like a card, a menu or a button on some site? Point at it. Your AI agent takes just that piece,
+with its styles, fonts, hovers and open states, and brings it into your project.
+
+**The door, not the whole house.** Page savers keep the whole page in one file. That's great for an archive, but too
+much when you need one card. Click **Share with AI** in the Chrome extension, pick the element, paste it into your
+agent and say what you want. The agent opens the page, finds the element, clicks through its states and uses your own
+components where you already have them.
 
 **Your AI says it's done. Mokt shows what's still wrong.** The discrepancy map compares your build with the
 original or the live site and names what still differs — up to five places, numbered on a screenshot, in plain words:

@@ -182,6 +182,8 @@ async function moktPage(opts) {
         if (shot) img.setAttribute('data-mokt-canvas', 'shot')
         if (!img.style.width) img.style.width = o.getBoundingClientRect().width + 'px'
         if (!img.style.height) img.style.height = o.getBoundingClientRect().height + 'px'
+        const ocs = getComputedStyle(o)
+        for (const p of ['max-width', 'max-height', 'min-width', 'min-height', 'object-fit']) img.style.setProperty(p, ocs.getPropertyValue(p))
         c.replaceWith(img)
         canvases++
       } catch (_e) { warnings.push('canvas could not be read (an image from another domain)') }
