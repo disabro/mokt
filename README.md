@@ -16,11 +16,14 @@ Mokt plugin or MCP server.
 
 One example, Sonnet 5.6 and a pricing card from a live page, one run each:
 
-| | Time | Cost |
+| | Time | Model cost at API prices |
 |---|---|---|
 | Described in words, without Mokt | 5 min 32 s | $0.40 |
 | Described in words, with Mokt | 1 min 26 s | $0.31 |
 | Pointed at, with Mokt | 31 s | $0.13 |
+
+Mokt itself is free. The cost column shows what the model's tokens would cost through the API. On a Claude
+subscription you don't pay it separately, it counts toward your usage limits.
 
 Times vary between runs, and other elements will differ.
 
