@@ -80,10 +80,12 @@ Everything stays local. Mokt has no server of its own, no analytics and no telem
 
 ## Responsible use
 
-Mokt is built for designers and developers working on their own products: moving a design between Figma and
-code, checking a build against the design, studying how a page behaves. It can also capture other people's
-sites, for example to analyse them. You are responsible for having the rights to whatever you copy with Mokt;
-the author takes no responsibility for how it is used (see [LICENSE](LICENSE)).
+Mokt is a tool. You decide what to use it for, and your AI agent does much of the work under its own
+provider's terms of service.
+
+When you work with someone else's site, you are responsible for what you take from it: text, images, code and
+design may belong to someone. Check the site's terms and get permission where you need it. Don't use Mokt to
+get around sign-ins, paywalls or other access restrictions.
 
 ## Privacy and support
 

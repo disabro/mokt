@@ -13,9 +13,10 @@ You may:
   and the skill) for personal or commercial work, including inside a company for its own projects and
   for client work done with it;
 - change your own copy for your own use, as long as you do not share the changed version;
-- use the files, images and code that Mokt produces for you (captures, stands, PNGs, dumps) in any way
-  you like — they are yours. You, the person using Mokt, and not the copyright holder, are
-  responsible for having the rights to the sites, designs and content you copy with it.
+- use the files, images and code that Mokt produces for you (captures, stands, PNGs, dumps), including
+  in commercial work: the copyright holder of Mokt claims no rights to them. This does not give you
+  rights to other people's content inside them. You, the person using Mokt, and not the copyright
+  holder, are responsible for having the rights to the sites, designs and content you copy with it.
 
 You need a commercial licence from the copyright holder to:
 - build Mokt, or any part of its code, into a product, platform or service that you offer to others —
