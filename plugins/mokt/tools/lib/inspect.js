@@ -195,15 +195,23 @@ function pageExtract(o) {
   const rootVars = new Set()
   const kept = [], keyframes = new Map(), fonts = [], skipped = []
   const alien = (s) => /-extension:\/\//i.test(s || '')
-  const visit = (rules, base, out) => {
+  const layerOrder = new Set(), layerUsed = new Set(), full = (pre, n) => (pre ? pre + '.' : '') + n
+  const visit = (rules, base, out, pre) => {
     for (const r of rules) {
+      if (typeof CSSLayerStatementRule !== 'undefined' && r instanceof CSSLayerStatementRule) { for (const n of r.nameList) layerOrder.add(full(pre, n)); continue }
+      const lay = (typeof CSSLayerBlockRule !== 'undefined' && r instanceof CSSLayerBlockRule) ? r.name : null
+      if (lay) layerOrder.add(full(pre, lay))
       if (r instanceof CSSStyleRule) { if (hits(r.selectorText) && !alien(r.cssText)) { out.push(abs(r.cssText, base)); let top = false; try { top = document.documentElement.matches(r.selectorText) } catch (_e) { /* :host */ } if (top) for (const p of r.style) if (p.startsWith('--')) rootVars.add(p) } }
       else if (r instanceof CSSKeyframesRule) { if (!alien(r.cssText)) keyframes.set(r.name, abs(r.cssText, base)) }
       else if (r instanceof CSSFontFaceRule) { if (!alien(r.cssText)) fonts.push({ family: r.style.getPropertyValue('font-family').replace(/["']/g, '').trim(), css: abs(r.cssText, base) }) }
-      else if (r instanceof CSSImportRule) { if (!alien(r.href)) try { visit(r.styleSheet.cssRules, r.styleSheet.href || base, out) } catch (_e) { skipped.push(r.href) } }
+      else if (r instanceof CSSImportRule) { if (!alien(r.href)) try {
+        if (r.layerName) { layerOrder.add(full(pre, r.layerName)); const inner = []; visit(r.styleSheet.cssRules, r.styleSheet.href || base, inner, full(pre, r.layerName)); if (inner.length) { layerUsed.add(full(pre, r.layerName)); out.push('@layer ' + r.layerName + ' {\n' + inner.join('\n') + '\n}') } }
+        else visit(r.styleSheet.cssRules, r.styleSheet.href || base, out, pre)
+      } catch (_e) { skipped.push(r.href) } }
       else if (r.cssRules) {
-        const inner = []; visit(r.cssRules, base, inner)
+        const inner = []; visit(r.cssRules, base, inner, lay ? full(pre, lay) : pre)
         if (inner.length) {
+          if (lay) layerUsed.add(full(pre, lay))
           const head = r instanceof CSSMediaRule ? '@media ' + r.conditionText : r instanceof CSSSupportsRule ? '@supports ' + r.conditionText
             : (typeof CSSContainerRule !== 'undefined' && r instanceof CSSContainerRule) ? '@container ' + (r.containerName ? r.containerName + ' ' : '') + r.containerQuery
             : (typeof CSSLayerBlockRule !== 'undefined' && r instanceof CSSLayerBlockRule) ? '@layer ' + r.name : null
@@ -231,6 +239,8 @@ function pageExtract(o) {
     else if (layer && x.indexOf('@layer', 1) < 0) { repeats++; const d = '@layer ' + layer[1] + ';'; if (!once.includes(d)) once.push(d) }
     else once.push(x)
   })
+  const layers = [...layerOrder].filter((n) => layerUsed.has(n))
+  if (layers.length > 1) once.unshift('@layer ' + layers.join(', ') + ';')
   const css = once.join('\n')
   const anim = new Set(), fam = new Set()
   for (const e of subtree) { const cs = getComputedStyle(e); cs.animationName.split(',').forEach((x) => x.trim() !== 'none' && anim.add(x.trim())); cs.fontFamily.split(',').forEach((x) => fam.add(x.replace(/["']/g, '').trim().toLowerCase())) }
@@ -249,6 +259,12 @@ function pageExtract(o) {
   }
   const par = root.parentElement || root, pcs = getComputedStyle(par)
   const inh = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'text-rendering', '-webkit-font-smoothing'].map((p) => p + ': ' + pcs.getPropertyValue(p)).filter((x) => !/:\s*$/.test(x))
+  const lhAt = inh.findIndex((x) => /^line-height: [\d.]+px$/.test(x))
+  if (lhAt >= 0) {
+    const t = document.createElement('mokt-part'); t.style.cssText = 'all: initial; line-height: inherit !important; font-size: 100px !important; position: absolute !important; visibility: hidden !important'
+    par.appendChild(t); const k = parseFloat(getComputedStyle(t).lineHeight) / 100; t.remove()
+    if (k > 0 && Math.abs(k * parseFloat(pcs.fontSize) - parseFloat(pcs.lineHeight)) < 0.05 && Math.abs(k * 100 - parseFloat(pcs.lineHeight)) > 0.05) inh[lhAt] = 'line-height: ' + +k.toFixed(4)
+  }
   const r = root.getBoundingClientRect()
   const cv = new Map()
   subtree.filter((e) => e.tagName === 'CANVAS').forEach((c, i) => {
@@ -299,7 +315,7 @@ function pageExtract(o) {
     if (b.backgroundImage !== 'none') break
     if (!/^(transparent|rgba\(.*, 0\))$/.test(c)) { if (!/^rgba|\//.test(c) && c !== 'rgb(255, 255, 255)') back = c; break }
   }
-  const around = (() => {
+  const lines = (() => {
     const q = root.getBoundingClientRect(), NEAR = 48, found = new Map()
     const add = (x0, y0, x1, y1, color, who) => {
       if (!color || /^(transparent|rgba\(.*, 0\))$/.test(color)) return
@@ -309,7 +325,7 @@ function pageExtract(o) {
       const at = v ? [['left', q.left - x1], ['right', x0 - q.right]] : [['top', q.top - y1], ['bottom', y0 - q.bottom]]
       for (const [side, gap] of at) {
         const was = found.get(side)
-        if (gap >= -2.5 && gap <= NEAR && (!was || gap < was.gap)) found.set(side, { gap, text: side + ': ' + +(v ? x1 - x0 : y1 - y0).toFixed(1) + 'px ' + color + ', ' + (Math.abs(gap) < 1.5 ? 'at the edge' : Math.round(gap) + 'px away') + ' (' + who + ')' })
+        if (gap >= -2.5 && gap <= NEAR && (!was || gap < was.gap)) found.set(side, { side, gap, x0, y0, x1, y1, color, text: side + ': ' + +(v ? x1 - x0 : y1 - y0).toFixed(1) + 'px ' + color + ', ' + (Math.abs(gap) < 1.5 ? 'at the edge' : Math.round(gap) + 'px away') + ' (' + who + ')' })
       }
     }
     const look = (e, who) => {
@@ -341,7 +357,7 @@ function pageExtract(o) {
     for (const e of par.children) if (e !== root) look(e, 'neighbor')
     look(par, 'parent')
     if (par.parentElement && par.parentElement !== document.documentElement) look(par.parentElement, 'grandparent')
-    return ['left', 'right', 'top', 'bottom'].filter((k) => found.has(k)).map((k) => found.get(k).text)
+    return ['left', 'right', 'top', 'bottom'].filter((k) => found.has(k)).map((k) => found.get(k))
   })()
   const pw = par.getBoundingClientRect().width - parseFloat(pcs.paddingLeft) - parseFloat(pcs.paddingRight) - parseFloat(pcs.borderLeftWidth) - parseFloat(pcs.borderRightWidth)
   let chain = 0
@@ -392,15 +408,42 @@ function pageExtract(o) {
       }
     }
   }
-  const wrap = (rootCss.length ? ':root {\n' + rootCss.join('\n') + '\n}\n' : '') + '.mg-extract {\n  ' + box + ';\n  ' + inh.concat(vars).join(';\n  ') + ';\n}' + place
   const rt = root.getBoundingClientRect().top
   let gap = 0
   for (const e of subtree) {
     const s = getComputedStyle(e)
     if (s.position === 'sticky' && parseFloat(s.top) > 0) gap = Math.max(gap, parseFloat(s.top) - Math.max(0, e.getBoundingClientRect().top - rt))
   }
+  let drawn = ''
+  const band = (() => {
+    let lo = 0, hi = Infinity
+    const put = (v, unit, up) => { v = parseFloat(v) * (unit === 'px' ? 1 : 16); if (up) { if (v <= innerWidth) lo = Math.max(lo, v); else hi = Math.min(hi, v - 0.02) } else if (v < innerWidth) lo = Math.max(lo, v + 0.02); else hi = Math.min(hi, v) }
+    for (const m of css.matchAll(/@media[^{]*/g)) {
+      for (const x of m[0].matchAll(/(min|max)-width:\s*([\d.]+)(px|r?em)/g)) put(x[2], x[3], x[1] === 'min')
+      for (const x of m[0].matchAll(/width\s*([<>])=?\s*([\d.]+)(px|r?em)/g)) put(x[2], x[3], x[1] === '>')
+    }
+    return [lo && '(min-width: ' + +lo.toFixed(2) + 'px)', hi < Infinity && '(max-width: ' + +hi.toFixed(2) + 'px)'].filter(Boolean).join(' and ')
+  })()
+  if (lines.length && !/^(absolute|fixed)$/.test(rs.position)) {
+    const q = root.getBoundingClientRect(), pb = par.getBoundingClientRect(), n1 = (v) => +v.toFixed(2)
+    const inGrid = /^display: grid/.test(box)
+    const ox = inGrid ? parseFloat(rs.marginLeft) || 0 : q.left - pb.left - parseFloat(pcs.borderLeftWidth) - parseFloat(pcs.paddingLeft), oy = inGrid ? parseFloat(rs.marginTop) || 0 : 0
+    const by = Object.fromEntries(lines.map((l) => [l.side, l]))
+    const L = Math.min(q.left, by.left ? by.left.x0 : q.left), R = Math.max(q.right, by.right ? by.right.x1 : q.right), T = Math.min(q.top, by.top ? by.top.y0 : q.top), B = Math.max(q.bottom, by.bottom ? by.bottom.y1 : q.bottom)
+    const bg = lines.map((l) => {
+      const v = l.side === 'left' || l.side === 'right'
+      const x0 = v ? l.x0 : Math.max(l.x0, L), x1 = v ? l.x1 : Math.min(l.x1, R), y0 = v ? Math.max(l.y0, T) : l.y0, y1 = v ? Math.min(l.y1, B) : l.y1
+      return 'linear-gradient(' + l.color + ', ' + l.color + ') ' + n1(x0 - L) + 'px ' + n1(y0 - T) + 'px / ' + n1(x1 - x0) + 'px ' + n1(y1 - y0) + 'px no-repeat'
+    })
+    drawn = '\n/* lines around the block: on the site its neighbors draw them. Not needed — delete this rule */\n.mg-extract {\n  position: relative;\n}\n.mg-extract::after {\n  content: "";\n  position: absolute;\n  left: ' + n1(ox + L - q.left) + 'px;\n  top: ' + n1(oy + T - q.top)
+      + 'px;\n  width: ' + n1(R - L) + 'px;\n  height: ' + n1(B - T) + 'px;\n  pointer-events: none;\n  background: ' + bg.join(',\n    ') + ';\n}'
+    const room = [q.left - L - ox, q.top - T - oy].map((v) => Math.max(0, Math.ceil(v)))
+    if (room[0] || room[1]) drawn += '\n/* only for this file: room for these lines */\nbody {\n' + (room[0] ? '  padding-left: ' + room[0] + 'px;\n' : '') + (room[1] > gap ? '  padding-top: ' + room[1] + 'px;\n' : '') + '}'
+    if (band) drawn = '\n@media ' + band + ' {' + drawn + '\n}'
+  }
+  const wrap = (rootCss.length ? ':root {\n' + rootCss.join('\n') + '\n}\n' : '') + '.mg-extract {\n  ' + box + ';\n  ' + inh.concat(vars).join(';\n  ') + ';\n}' + place + drawn
   const behind = (back || gap) && '/* only for this file: ' + [back && 'the page color behind the block', gap && 'room for its sticky parts'].filter(Boolean).join(', ') + ' */\nbody {\n' + (back ? '  background: ' + back + ';\n' : '') + (gap ? '  padding-top: ' + Math.ceil(gap) + 'px;\n' : '') + '}'
-  return { html, css: [ff.join('\n'), kf.join('\n'), behind, wrap, css].filter(Boolean).join('\n\n'), htmlAttrs: attrs(document.documentElement), bodyAttrs: attrs(document.body), stats: { ancestors: chain, rules: kept.length, keyframes: kf.length, fonts: ff.length, vars: vars.length, shadowRoots: shadows.length, elements: subtree.length, canvases: cv.size || undefined, canvasShots: [...cv.values()].filter((c) => c.shot).length || undefined, skippedSheets: skipped.filter(Boolean), repeats: repeats || undefined, outside: outside.length ? outside : undefined, around: around.length ? 'lines next to the block, drawn outside it, not in the file — ' + around.join('; ') : undefined }, url: location.href, size: +r.width.toFixed(1) + '×' + +r.height.toFixed(1) }
+  return { html, css: [ff.join('\n'), kf.join('\n'), behind, wrap, css].filter(Boolean).join('\n\n'), htmlAttrs: attrs(document.documentElement), bodyAttrs: attrs(document.body), stats: { ancestors: chain, rules: kept.length, keyframes: kf.length, fonts: ff.length, vars: vars.length, shadowRoots: shadows.length, elements: subtree.length, canvases: cv.size || undefined, canvasShots: [...cv.values()].filter((c) => c.shot).length || undefined, skippedSheets: skipped.filter(Boolean), repeats: repeats || undefined, outside: outside.length ? outside : undefined, around: lines.length ? (drawn ? 'lines around the block, already in the file (.mg-extract::after; on the site its neighbors draw them) — ' : 'lines next to the block, drawn outside it, not in the file — ') + lines.map((l) => l.text).join('; ') : undefined }, url: location.href, size: +r.width.toFixed(1) + '×' + +r.height.toFixed(1) }
 }
 
 module.exports = { pageSpec: withReel(pageSpec), pageExtract: withReel(pageExtract), pageCanvasMark }

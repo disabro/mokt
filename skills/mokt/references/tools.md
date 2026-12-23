@@ -164,7 +164,7 @@ next to the stand. `losses: false` on `page` skips the check (the reply says `no
 ## Tools
 
 Common parameters: `tab` is a tab id (or a piece of the address; without it, the active tab); `url` opens in a new
-tab; `guest: true` is the guest without sign-in; `viewport` is the window size for the snapshot; `steps` are steps
+tab; `guest: true` is the guest without sign-in (later calls need only `tab`); `viewport` is the window size for the snapshot; `steps` are steps
 before the snapshot; `out` is a file or a folder (then `<name>.<extension>` inside it).
 
 ### `viewport`
@@ -197,7 +197,7 @@ layers above the page:
   button "Support chat" @4 · fixed z=5 at 1028,828
 ```
 
-- indentation shows what belongs to what; identical siblings: the first one and "… ×N more like it"; simple siblings
+- indentation shows what belongs to what; identical siblings: the first one and "… ×N more like this" with the text and `@N` of each; simple siblings
   (menus, tabs) on one line, separated by " · ";
 - `[active]`, `[open]`, `[closed]`, `[disabled]`, `[checked]` are states; `→ dialog`, `→ #id` is what it opens;
 - `@N` is the number of a button, link, field, layer or `label` line (an element named only by `aria-label`: a
@@ -379,7 +379,9 @@ The first line counts them: `1 difference in 4 checked — 1 style`. No score or
 (a heading turned from blue to red) is your call from the task. A missing block comes before a size, a size before a
 color; the
 short answer shows 20 lines, `… N more (full: true — all)`. `pixels: true` with `shot` adds a map where differing
-pixels are red; very long full-page shots are compared from the top, and the answer says how much.
+pixels are red; very long full-page shots are compared from the top, and the answer says how much. One block against its
+copy: `{"shot": {"select": ["on the site", "in the file"]}, "pixels": true}`, no `selectors` needed; `b` is shifted by a
+fraction of a pixel for the shot when the blocks start differently, and the answer says so.
 Values here go site → stand. A selector found on neither page is `unchecked` (`· 1 unchecked` in the first line), not a
 match.
 
@@ -423,12 +425,22 @@ made it). With `tab` — the transfer check on the project page: per state `matc
 - a digit-reel counter (`number-flow` and the like) comes as the text a person sees (`$10`), not as every digit of its
   columns; styles added by other Chrome extensions (a custom cursor) are left out.
 
+**Reading what it says — `view: "text"`.** Visible text and full link addresses (on screen they are often cut: `ffmpe…`), no
+HTML, CSS or files, no scrolling. For "read this", "find", "summarize", "what do they say".
+
 **Reading the block without its weight — `view: "lean"`.** Returns the block's HTML and CSS like `inline: true`,
 but big inline SVG (`data-lean="V1"`), `data:` images (`data:image/png,…I1`) and long URLs (`…/hero.avif?…`, `srcset`
 as "4 variants 320w–2560w") come as short refs; `refs` lists them: size, viewBox, paint (`currentColor`, colors,
 gradient), shapes, KB, `×N` for repeats. Classes, CSS rules, ARIA and the page text stay as they are. It is an
 overview to read, not HTML to paste: the files on disk are full — to recolor or animate an icon, open the file and take
 `svg #N` (counts every `<svg>` in it). With `inline: true` or `snippet: true` — an error: pick one.
+
+Lines that neighbors draw around the block are already in the file (`.mg-extract::after`, listed in `around`), and its fonts are
+embedded in the html (`fontsEmbedded`; the css keeps links).
+
+Two or more blocks in one session: each gets its own file, `url` says which page it came from, and `together` names a
+`….paste.html` per block — styles, fonts and markup in one piece, scoped to that block. Paste those on one page as they are;
+the plain `.css` files share class names and variables and would repaint each other.
 
 To check the transfer, `compare` the site with the `extract` file: it should say "match". Stylesheets from other
 domains that cannot be read (CORS) are listed in `skippedSheets`.
@@ -538,7 +550,7 @@ One object is one action, in order:
 | `{"click": {"text": "Analytics", "within": "main", "role": "tab"}}` | click by text: among matches, `role` first, then tabs and buttons; menu links, header and footer last; a tie is an error with a list; `nth` picks which one; `contains` matches a substring; `timeout` waits for it to appear |
 | `{"click": …, "input": "cdp"}` | a real mouse (isTrusted), for lists that do not open on a programmatic click |
 | `{"hover": ".sel"}` | hover with a real mouse (isTrusted): menus on `mouseenter` (rc-menu, Radix) open |
-| `{"freeze": true}` | freeze immediately, in the same command (bridge): with `[{"hover": "@6"}, {"freeze": true}]` a menu that closes itself after a second has no time to close. A separate `freeze` call is too late for it |
+| `{"freeze": true}` | freeze immediately, in the same command (bridge): with `[{"hover": "@6"}, {"freeze": true}]` a menu that closes itself after a second has no time to close. A separate `freeze` call is too late for it. It lasts after the command until `freeze {"on": false}`. `setTimeout` in your `eval` code still runs; the page's own timers stand still |
 | `{"freeze": true}` in own Chrome (`serve`) | animations pause and focus is emulated until the end of that command; the mouse never leaves in own Chrome, so hovers hold anyway. A separate `freeze` call there only returns a hint |
 | `{"type": ".sel", "text": "…"}` | type text with real input: a click on the field and an insert, as from a keyboard. A plain field gets its text replaced; an editor (contenteditable: Slate, Lexical, ProseMirror) gets it at the caret. A selector on a wrapper — the field inside is used. The field did not take the text — `⚠` in the response. `"input": "cdp"` — real input for a plain field too |
 | `{"key": "Enter"}` / `{"key": "Control+a"}` | a real key press (Enter submits a form, Tab moves focus); combos with `+`. Debugger busy — a synthetic event (careful: Escape closes the whole modal) |

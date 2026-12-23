@@ -6,6 +6,7 @@ const fs = require('fs'), path = require('path'), os = require('os'), vm = requi
 const journalCall = new (require('node:async_hooks').AsyncLocalStorage)()
 const { risky, probeRisk, stop: STOP, checkStep } = require('./lib/irreversible.js')
 const { pageSpec, pageExtract, pageCanvasMark } = require('./lib/inspect.js')
+const findText = require('./lib/find-text.js')
 const { pageHotspots, pageProbeRest, pageProbeMark, pageProbeDiff, pageProbeDone } = require('./lib/hotspots.js')
 const { pageLossTag, pageLossCheck } = require('./lib/losses.js')
 const { pageStateTargets, pageStateMark, pageStateDiff, pageStateQuiet, pageStateDone, pageSource, canvasRules } = require('./lib/states.js')
@@ -204,6 +205,13 @@ let guestCap = null
 const guest = () => guestCap || (guestCap = new Capture({ port: GUEST_PORT, mode: 'serve', own: true, temp: true, headless: true, label: 'guest, signed out',
   profile: fs.mkdtempSync(path.join(os.tmpdir(), 'mokt-guest-')) }))
 const cap = (a) => (a && a.guest ? guest() : main)
+async function guestTab(a) {
+  if (!a || a.guest || !guestCap || !guestCap.child) return false
+  const ids = JSON.stringify(a).match(/\b[0-9A-F]{32}\b/gi)
+  if (!ids) return false
+  const list = await guestCap.call('/tabs').catch(() => [])
+  return ids.some((id) => list.some((t) => String(t.id).toLowerCase() === id.toLowerCase()))
+}
 
 async function shutdown() {
   await Promise.all([main.mode !== 'bridge' && main.stop(), guestCap && guestCap.stop()].filter(Boolean))
@@ -212,7 +220,7 @@ async function shutdown() {
 process.on('exit', () => { for (const c of [main, guestCap]) if (c && c.child && c.mode !== 'bridge') c.child.kill() })
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, shutdown)
 
-const myFiles = [__filename, path.join(__dirname, 'lib/irreversible.js'), path.join(__dirname, 'lib/outline.js'), path.join(__dirname, 'lib/inspect.js'), path.join(__dirname, 'lib/hotspots.js'), path.join(__dirname, 'lib/losses.js'), path.join(__dirname, 'lib/motion.js'), path.join(__dirname, 'lib/injection.js')]
+const myFiles = [__filename, path.join(__dirname, 'lib/irreversible.js'), path.join(__dirname, 'lib/outline.js'), path.join(__dirname, 'lib/inspect.js'), path.join(__dirname, 'lib/hotspots.js'), path.join(__dirname, 'lib/losses.js'), path.join(__dirname, 'lib/motion.js'), path.join(__dirname, 'lib/injection.js'), path.join(__dirname, 'lib/find-text.js')]
 const mtimes = () => myFiles.map((f) => { try { return fs.statSync(f).mtimeMs } catch (_e) { return 0 } }).join()
 const STARTED = mtimes()
 const told = new Set()
@@ -291,7 +299,7 @@ const ACT_READY_JS = `(async () => { const st = (window.__irMove && window.__irM
 const ACT_COUNT_JS = (sels) => `(() => { const o = {}; for (const s of ${JSON.stringify(sels)}) { try { const all = [...document.querySelectorAll(s)]
   o[s] = [all.length, all.filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 }).length] } catch (_e) { o[s] = [0, 0] } } return o })()`
 const PAGE_CHANGING = /Illegal invocation|Cannot read properties of null|Execution context was destroyed|Inspected target navigated|Cannot find context|frame was detached|No frame with/i
-const ACT_DIFF_JS = onPage(pageProbeDiff, { act: true })
+const ACT_DIFF_JS = '(() => { const newDoc = !window.__mgProbe, d = ' + onPage(pageProbeDiff, { act: true }) + '; return d && typeof d === "object" ? Object.assign(d, { newDoc }) : d })()'
 const ACT_MAP_JS = '(() => { ' + OUTLINE_JS + `
   const blocks = []
   const els = [...document.querySelectorAll('[data-mg-appear]')]
@@ -439,8 +447,11 @@ function prepSteps(steps, confirm) {
   const ctx = journalCall.getStore()
   const guard = ctx?.guard && confirm !== true
   const out = []
+  let frozen = false
   for (const s0 of steps || []) {
     const s = Object.assign({}, s0)
+    if (s.freeze !== undefined) frozen = s.freeze !== false
+    if (frozen && typeof s.eval === 'string' && TIMERS.test(s.eval)) s.eval = liveTimers(s.eval)
     if (s.press && ctx?.guard !== undefined) s.key = s.press
     if (s.idle !== undefined) { out.push({ eval: IDLE_JS(s.idle === true ? 500 : s.idle, s.timeout) }); continue }
     for (const k of ['click', 'hover', 'scroll', 'type', 'wait', 'hide']) if (s[k] !== undefined) s[k] = REF(s[k])
@@ -860,12 +871,19 @@ function outFile(out, name, ext) {
   const dir = /[\/\\]$/.test(o) || (fs.existsSync(o) && fs.statSync(o).isDirectory()) || !path.extname(o)
   return dir ? path.join(o, name + ext) : o
 }
+const autoNames = new Map()
+function nameFor(a, base, key) {
+  if (a.name || (a.out && path.extname(String(a.out)) && !/[\/\\]$/.test(a.out))) return a.name || base
+  const m = autoNames.get(base) || autoNames.set(base, new Map()).get(base), k = JSON.stringify(key)
+  if (!m.has(k)) m.set(k, m.size + 1)
+  return m.get(k) === 1 ? base : base + '-' + m.get(k)
+}
 const hiddenWarned = new Set()
 async function doShot(C, a) {
   const viaBridge = await C.isBridge()
   const vs = viewports(a, viaBridge), many = vs.length > 1
   a = await aim(C, a)
-  const base = outFile(a.out, safe(a.name), '.png')
+  const base = outFile(a.out, safe(nameFor(a, 'page', [a.tab, a.select, a.from, a.to])), '.png')
   const results = []
   for (const v of vs) {
     const file = withW(base, v, many)
@@ -904,8 +922,22 @@ async function doDuo(C, a) {
 const EVAL_INLINE = 60000
 const unmark = (v) => typeof v === 'string' ? v.replace(/\sdata-mg(?:-[a-z]+)*=(?:"[^"<>]*"|\\"[^"<>\\]*\\")/g, '')
   : Array.isArray(v) ? v.map(unmark) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unmark(x)])) : v
+const TIMERS = /\b(setTimeout|setInterval|requestAnimationFrame)\b/
+const liveTimers = (js) => '{ const { setTimeout, setInterval, requestAnimationFrame } = ((w, n) => n && w.__irMove.on ? { setTimeout: n.st.bind(w), setInterval: n.si.bind(w), requestAnimationFrame: n.raf.bind(w) }'
+  + ' : { setTimeout: w.setTimeout.bind(w), setInterval: w.setInterval.bind(w), requestAnimationFrame: w.requestAnimationFrame.bind(w) })(window, window.__irMove && window.__irMove.native);\n' + js + '\n}'
+const FROZEN = 'the page is frozen (freeze): its own timers and animations stand still. freeze {"on":false} releases'
+async function evalAgent(C, tab, js) {
+  const waits = /\bawait\b|\.then\b|\bPromise\b/.test(js) || TIMERS.test(js)
+  if (!waits || !(await C.isBridge()) || !(await C.call('/eval', { tab, js: '!!(window.__irMove && window.__irMove.on)' }).catch(() => false))) return C.call('/eval', { js, tab })
+  const ctx = journalCall.getStore()
+  if (ctx && !ctx.lines.includes(FROZEN)) ctx.lines.push(FROZEN)
+  try { return await C.call('/eval', { js: TIMERS.test(js) ? liveTimers(js) : js, tab }, 1) } catch (e) {
+    if (e && e.name === 'TimeoutError') throw new Error('eval: no result in 60 s — the code waits for something on the page, and ' + FROZEN)
+    throw e
+  }
+}
 async function doEval(C, a) {
-  const v = await C.call('/eval', { js: a.js, tab: a.tab })
+  const v = await evalAgent(C, a.tab, a.js)
   try { injectWarn(pageInjection({ texts: stringsOf(v) })) } catch (_e) {  }
   return /data-mg|dataset\.mg/.test(a.js) ? v : unmark(v)
 }
@@ -1030,8 +1062,9 @@ function compareText(r, full) {
   if (shown.length < r.diff.length) lines.push('… ' + (r.diff.length - shown.length) + ' more (full: true — all)')
   if (r.pixels) {
     const p = r.pixels
-    lines.push('pixels: ' + +(p.ratio * 100).toPrecision(5) + '% different' + (p.cropped ? ' · different sizes, compared top-left ' + p.width + '×' + p.height : '') + (p.tall ? ' · long frames: compared the top ' + p.height + ' px (shot.select — a block)' : ''))
+    lines.push('pixels: ' + +(p.ratio * 100).toPrecision(5) + '% different' + (p.cropped ? ' · different sizes, compared top-left ' + p.width + '×' + p.height : '') + (p.tall ? ' · long frames: compared the top ' + p.height + ' px (shot.select — a block)' : '') + (p.note ? ' · ' + p.note : ''))
   }
+  if (r.widthNote) lines.push(r.widthNote)
   if (r.same && (r.a.tabId || r.b.tabId)) lines[0] = 'identical · ' + lines[0]
   if (meta) {
     lines.push(JSON.stringify({ a: r.a, b: r.b, aSpec: r.aSpec, bSpec: r.bSpec, pixels: r.pixels }))
@@ -1323,7 +1356,26 @@ async function doVisual(C, a) {
     for (const t of opened) await C.call('/close', { tab: t, back: backOf.get(String(t)) }).catch(() => {})
   }
 }
+async function samePixelStart(C, ta, tb, sa, sb) {
+  const at = (t, s) => C.call('/eval', { tab: t, js: '(() => { const e = document.querySelector(' + JSON.stringify(REF(s)) + '); if (!e) return null; const q = e.getBoundingClientRect(); return [q.left + scrollX, q.top + scrollY, q.width, q.height] })()' })
+  const pa = await at(ta, sa), pb = await at(tb, sb)
+  if (!pa || !pb) return null
+  const fr = (v) => ((v % 1) + 1) % 1, d = [0, 1].map((i) => Math.round(fr(pa[i] - pb[i]) * 64) / 64), far = (v) => Math.min(v, 1 - v) > 0.04
+  if (!d.some(far)) return null
+  await C.call('/eval', { tab: tb, js: '(() => { const h = document.documentElement, s = getComputedStyle(h), n = (k) => parseFloat(s[k]) || 0; window.__mgHalf = h.getAttribute("style"); h.style.setProperty("padding-left", n("paddingLeft") + ' + d[0] + ' + "px", "important"); h.style.setProperty("margin-right", n("marginRight") - ' + d[0] + ' + "px", "important"); h.style.setProperty("padding-top", n("paddingTop") + ' + d[1] + ' + "px", "important"); return 1 })()' })
+  const undo = () => C.call('/eval', { tab: tb, js: '(() => { const h = document.documentElement; if (window.__mgHalf == null) h.removeAttribute("style"); else h.setAttribute("style", window.__mgHalf); delete window.__mgHalf; return 1 })()' }).catch(() => {})
+  const now = await at(tb, sb).catch(() => null)
+  const ok = now && [0, 1].every((i) => !far(fr(pa[i] - now[i]))) && Math.abs(now[2] - pb[2]) < 0.02 && Math.abs(now[3] - pb[3]) < 0.02
+  if (!ok) await undo()
+  return { undo: ok ? undo : null, note: ok ? 'b shifted by a fraction of a pixel for the shot, to start like a' : 'a and b start at different fractions of a pixel: text may differ at the edges only because of that' }
+}
 async function doCompare(C, a) {
+  if (a.pixels && !a.selectors && !a.map && !a.snippet && a.shot && a.shot.select) a = Object.assign({}, a, { selectors: { block: a.shot.select } })
+  let widthNote
+  if (a.viewport === undefined && !a.shot?.viewport && a.a && a.b && !a.a.viewport && !a.b.viewport && !(await C.isBridge())) {
+    const kept = [a.a, a.b].map((s) => (s.tab && !s.url && tabViewport.get(String(s.tab))) || { width: 1440, height: 900 }), w = kept.map((v) => v.width || v)
+    if (w[0] !== w[1]) { a = Object.assign({}, a, { viewport: kept[w[0] > w[1] ? 0 : 1] }); widthNote = 'the tabs were ' + w[0] + ' and ' + w[1] + ' px wide — both measured at ' + Math.max(...w) + '; another width: viewport' }
+  }
   if (a.pixels && !a.selectors && !a.map && !a.shot && !a.snippet) return doVisual(C, a)
   if (!a.a || !a.b || (!a.selectors && !a.map)) throw new Error('compare: needs a, b and selectors (or pixels: true — the whole page by eye, or map: true to pick pairs itself, or snippet: path of a returned snippet)')
   if (a.pixels && !a.shot) throw new Error('compare: pixels requires shot')
@@ -1334,13 +1386,14 @@ async function doCompare(C, a) {
   const base = (a.shot || a.map) && outFile(a.shot?.out || a.out, safe(a.shot?.name || a.name || 'compare'), '.png').replace(/\.png$/i, '')
   const tol = a.tolerance === undefined ? 0.5 : +a.tolerance
   const pickSel = (i) => (Array.isArray(a.selectors) ? a.selectors : Object.fromEntries(Object.entries(a.selectors || {}).map(([k, v]) => [k, Array.isArray(v) ? v[i] : v])))
-  const side = async (s, label) => {
+  const side = async (s, label, before) => {
     if (!s || (!s.tab && !s.url)) throw new Error('compare: ' + label + ' needs tab or url')
     const v = s.viewport || viewport
     const r = await doSpec(C, Object.assign({ selectors: pickSel(label === 'a' ? 0 : 1), props: a.props, steps: s.steps, vis: !!a.map }, s, { viewport: v }))
     let shot = null
     if (a.shot || (a.map && label === 'b')) {
       const sel = Array.isArray(a.shot?.select) ? { select: a.shot.select[label === 'a' ? 0 : 1] } : {}
+      if (before) await before(r.tabId || s.tab)
       shot = await doShot(C, { ...(a.shot || { full: true }), ...sel, viewport: v, url: undefined, tab: r.tabId || s.tab, out: base + '-' + label + '.png' })
     }
     return Object.assign(r, { shot: shot && shot.path, shotInfo: shot })
@@ -1364,10 +1417,14 @@ async function doCompare(C, a) {
     auto = { paired: m.pairs.length, missing: m.missing.length, extra: m.extra.length, ambiguous: m.ambiguous, partial: pa.sk.partial || pb.sk.partial, skipped: m.skipped,
       nodes: [pa.sk.nodes.length, pb.sk.nodes.length], opened: [pa.s.opened, pb.s.opened] }
   }
-  const A = await side(a.a, 'a'), B = await side(a.b, 'b')
+  const pair = a.pixels && a.shot && a.shot.select ? [].concat(a.shot.select, a.shot.select).slice(0, 2) : null
+  const A = await side(a.a, 'a')
+  let half = null
+  const B = await side(a.b, 'b', pair && (async (t) => { half = await samePixelStart(C, A.tabId || a.a.tab, t, pair[0], pair[Array.isArray(a.shot.select) ? 1 : 0]).catch(() => null) })).finally(() => half && half.undo && half.undo())
   if (auto) { A.tabId = A.tabId || auto.opened[0]; B.tabId = B.tabId || auto.opened[1] }
   const result = specDiff(A.spec, B.spec, tol, a.positions)
   const pixels = a.pixels ? await comparePixels(C, A.shot, B.shot, base + '-diff.png') : undefined
+  if (pixels && half) pixels.note = half.note
   let map
   if (a.map) {
     const info = B.shotInfo || {}
@@ -1405,7 +1462,7 @@ async function doCompare(C, a) {
     const mapText = compareMap.text(result, shown, memo, file, view, accInfo)
     map = { text: (autoLine ? autoLine + '\n' : '') + mapText, issues: shown, accepted: ranked.accepted.length ? ranked.accepted.map((i) => i.id) : undefined, file }
   }
-  return { ...result, pixels, map, a: { tabId: A.tabId, shot: A.shot }, b: { tabId: B.tabId, shot: B.shot }, aSpec: a.full ? A.spec : undefined, bSpec: a.full ? B.spec : undefined }
+  return { ...result, pixels, map, widthNote, a: { tabId: A.tabId, shot: A.shot }, b: { tabId: B.tabId, shot: B.shot }, aSpec: a.full ? A.spec : undefined, bSpec: a.full ? B.spec : undefined }
 }
 async function canvasFrames(C, a) {
   const out = {}
@@ -1423,8 +1480,30 @@ const doExtract = (C, a) => keepScroll(C, a, () => extractRun(C, a))
 async function extractRun(C, a) {
   if (a.view === 'lean' && a.inline) throw new Error('extract: view:"lean" and inline:true together — pick one: lean to read the block, inline for the full HTML and CSS')
   if (a.view === 'lean' && a.snippet) throw new Error('extract: view:"lean" does not apply to snippet:true — the snippet is one file to open or hand off')
-  if (a.view !== undefined && a.view !== 'lean') throw new Error('extract: view can only be "lean"')
+  if (a.view === 'text' && (a.inline || a.snippet)) throw new Error('extract: view:"text" is text and links only — without inline and snippet')
+  if (a.view !== undefined && a.view !== 'lean' && a.view !== 'text') throw new Error('extract: view can only be "lean" or "text"')
   a = await aim(C, a)
+  try { return a.view === 'text' ? await extractText(C, a) : await extractBlock(C, a) } catch (e) {
+    if (!/is not a valid selector|extract: no "/.test((e && e.message) || '')) throw e
+    const text = findText.words(a.select)
+    const res = text ? await C.call('/eval', { tab: a.tab, js: onPage(findText.pageFindText, { text }) }).catch(() => null) : null
+    throw new Error((a.opened ? 'tab ' + a.opened + ' stays open. ' : '') + findText.hint(a.select, text, res))
+  }
+}
+const blockText = require('./lib/block-text.js')
+async function extractText(C, a) {
+  const r = await evalSized(C, Object.assign({}, a, { reveal: false }), onPage(blockText.pageBlockText, { select: REF(a.select) }))
+  if (r.error) throw new Error(r.error)
+  try { injectWarn(pageInjection({ texts: [r.text] })) } catch (_e) {  }
+  const t = (a.opened ? 'tab ' + a.opened + '\n' : '') + blockText.format(r)
+  if (t.length <= blockText.MAX) return t
+  const file = outFile(a.out, 'text-' + safe(nameFor(a, 'block', r.url + ' ' + a.select)), '.txt')
+  fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, t)
+  return t.slice(0, blockText.MAX) + '\n… ' + (t.length - blockText.MAX) + ' more characters, whole text and links: ' + file
+}
+const { pasteable } = require('./lib/scoped.js')
+const takenBlocks = new Map()
+async function extractBlock(C, a) {
   const scroll = a.scroll === true ? await scrollStyles.run(C, a.tab, { select: REF(a.select) }).catch(() => []) : []
   const fixedBlock = a.scroll === true ? false : await C.call('/eval', { tab: a.tab, js: '(() => { for (let e = document.querySelector(' + JSON.stringify(REF(a.select)) + '); e && e !== document.body; e = e.parentElement) if (/^(fixed|sticky)$/.test(getComputedStyle(e).position)) return true; return false })()' }).catch(() => false)
   let first = a
@@ -1446,6 +1525,7 @@ async function extractRun(C, a) {
   }
   await injectCheck(C, a.tab, a.select)
   const scrolledCss = scrollStyles.css(scroll); if (scrolledCss) r.css += '\n\n' + scrolledCss
+  const blockKey = r.url + ' ' + a.select, name = nameFor(a, 'block', blockKey)
   if (a.snippet) {
     const v = viewports(a, await C.isBridge())[0]
     const states = []
@@ -1461,21 +1541,33 @@ async function extractRun(C, a) {
         }
       }
     } finally { await C.call('/eval', { tab: a.tab, js: onPage(snippet.unmarkIds, {}) }).catch(() => {}) }
-    const sn = await snippet.build(r, { select: a.select, name: a.name || 'block', file: outFile(a.out, safe(a.name || 'block'), '.mokt.html'),
+    const sn = await snippet.build(r, { select: a.select, name, file: outFile(a.out, safe(name), '.mokt.html'),
       credit: a.credit, switcher: a.switcher, viewport: v && (v.width || v), date: new Date(), states, stateDefs: [].concat(a.states || []) })
-    return { tabId: a.opened, path: sn.file, snippet: sn.id, size: r.size, kb: Math.round(sn.bytes / 1024), read: 'to read the block, call extract with the same select and view:"lean" — not the file', ...(a.revealKept ? { reveal: a.revealKept } : {}), ...(sn.states && sn.states.length > 1 ? { states: sn.states } : {}),
+    return { tabId: a.opened, url: r.url, path: sn.file, snippet: sn.id, size: r.size, kb: Math.round(sn.bytes / 1024), read: 'to read the block, call extract with the same select and view:"lean" — not the file', ...(a.revealKept ? { reveal: a.revealKept } : {}), ...(sn.states && sn.states.length > 1 ? { states: sn.states } : {}),
       ...(sn.notEmbedded && sn.notEmbedded.length ? { notEmbedded: sn.notEmbedded } : {}), ...(r.stats.outside ? { outside: r.stats.outside } : {}), ...(r.stats.around ? { around: r.stats.around } : {}), ...(r.stats.skippedSheets?.length ? { skippedSheets: r.stats.skippedSheets } : {}) }
   }
-  const file = outFile(a.out, 'extract-' + safe(a.name || 'block'), '.html')
+  const file = outFile(a.out, 'extract-' + safe(name), '.html')
+  const own = 'mg-' + safe(path.basename(file).replace(/\.html?$/i, '').replace(/^extract-/, ''))
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, '<!doctype html>\n<html' + (r.htmlAttrs ? ' ' + r.htmlAttrs : '') + '><meta charset=utf-8><title>' + safe(a.name || 'block') + '</title>\n<!-- Mokt extract · ' + r.url + ' · ' + a.select + ' · ' + new Date().toISOString() + ' -->\n<style>\n' + r.css + '\n</style>\n<body' + (r.bodyAttrs ? ' ' + r.bodyAttrs : '') + '>\n<div class="mg-extract">' + r.html + '</div>\n')
+  const fonts = await snippet.embedFonts(r.css).catch(() => null)
+  fs.writeFileSync(file, '<!doctype html>\n<html' + (r.htmlAttrs ? ' ' + r.htmlAttrs : '') + '><meta charset=utf-8><title>' + safe(name) + '</title>\n<!-- Mokt extract · ' + r.url + ' · ' + a.select + ' · ' + new Date().toISOString() + ' -->\n<style>\n' + (fonts ? fonts.css : r.css) + '\n</style>\n<body' + (r.bodyAttrs ? ' ' + r.bodyAttrs : '') + '>\n<div class="mg-extract ' + own + '">' + r.html + '</div>\n'
+    + (fonts && fonts.fonts ? '<!-- fonts of the block' + (fonts.embedded ? ', embedded' : '') + ' -->\n<style>\n' + fonts.fonts + '\n</style>\n' : ''))
   const css = path.join(path.dirname(file), path.basename(file, '.html') + '.css')
   fs.writeFileSync(css, r.css + '\n')
+  let together
+  takenBlocks.delete(blockKey)
+  for (const [k, b] of takenBlocks) if (b.css === css) takenBlocks.delete(k)
+  takenBlocks.set(blockKey, { css, own, raw: r.css, html: r.html, attrs: r.htmlAttrs || '', bodyAttrs: r.bodyAttrs || '', fonts: fonts && fonts.fonts || '' })
+  if (takenBlocks.size > 1) {
+    const list = [...takenBlocks.values()].slice(-4).filter((b) => fs.existsSync(b.css))
+    for (const b of list) if (!b.paste) { b.paste = b.css.replace(/\.css$/, '') + '.paste.html'; fs.writeFileSync(b.paste, pasteable(b)) }
+    if (list.length > 1) together = 'several blocks taken; to put them on one page, paste these as they are: ' + list.map((b) => path.basename(b.paste)).join(', ') + ' — each has its own scoped styles; the plain .css files share class names and variables and would repaint each other'
+  }
   let hot = null
   try { const h = await hotspotsFor(C, a.tab, { within: a.select }); if (h && h.total) { hot = h.text; fs.appendFileSync(file, '<!-- block hotspots:\n' + h.text.replace(/--/g, '—') + '\n-->\n') } } catch (_e) {  }
   let motion = null
   if (a.motion !== false) { try { const m = await C.call('/eval', { tab: a.tab, js: onPage(pageMotion, { within: REF(a.select) }) }); if (m && m.total) { motion = m.text; fs.appendFileSync(file, '<!-- block motion:\n' + m.text.replace(/--/g, '—') + '\n-->\n') } } catch (_e) {  } }
-  return Object.assign({ tabId: a.opened, path: file, css, scroll: scroll.length ? 'scroll state available; add is-scrolled to the fixed element' : fixedBlock === true ? 'fixed block: its look on scroll not measured — scroll:true measures it (scrolls the page)' : undefined, size: r.size, reveal: a.revealKept, bytes: { html: r.html.length, css: r.css.length } }, r.stats, hot ? { hotspots: hot } : {}, motion ? { motion } : {}, a.inline ? { html: r.html, cssText: r.css } : {}, a.view === 'lean' ? leanOf(r, file, css) : {})
+  return Object.assign({ tabId: a.opened, url: r.url, path: file, css, together, scroll: scroll.length ? 'scroll state available; add is-scrolled to the fixed element' : fixedBlock === true ? 'fixed block: its look on scroll not measured — scroll:true measures it (scrolls the page)' : undefined, size: r.size, reveal: a.revealKept, bytes: { html: r.html.length, css: r.css.length } }, r.stats, fonts && fonts.embedded ? { fontsEmbedded: fonts.embedded + (fonts.linked ? ', ' + fonts.linked + ' linked' : '') + ' — in the html file' } : {}, hot ? { hotspots: hot } : {}, motion ? { motion } : {}, a.inline ? { html: r.html, cssText: r.css } : {}, a.view === 'lean' ? leanOf(r, file, css) : {})
 }
 function leanOf(r, file, css) {
   const v = lean.leanView(r.html, r.css, { file })
@@ -1739,14 +1831,14 @@ async function doRun(a) {
     },
     spec: async (selectors, o = {}) => { left(); return (await doSpec(C, Object.assign({ tab, selectors }, vp !== undefined ? { viewport: vp } : {}, o))).spec },
     compare: async (o) => { left(); return doCompare(C, { viewport: vp, ...o }) },
-    extract: async (select, o = {}) => { left(); await acting(o); const r = await doExtract(C, Object.assign({ tab, select }, o)); files.push(r.path); warn(r); return r },
+    extract: async (select, o = {}) => { left(); await acting(o); const r = await doExtract(C, Object.assign({ tab, select }, o)); if (typeof r === 'string') return r; files.push(r.path); warn(r); return r },
     steps: async (list, o = {}) => { left(); await personCheck(); return idleNote(await C.call('/steps', { tab, steps: prepSteps(list, o.confirm) }), list) },
     click: async (target, o = {}) => { left(); await personCheck(); const c = typeof target === 'string' && !/^[@.#\[]|^[a-z]+[.#\[:]/i.test(target) && !o.selector ? { text: target, within: o.within, role: o.role, nth: o.nth } : target
       return C.call('/steps', { tab, steps: prepSteps([Object.assign({ click: c }, o.cdp ? { input: 'cdp' } : {})].concat(o.expect ? [{ expect: typeof o.expect === 'string' ? { text: o.expect } : o.expect }] : [], o.idle ? [{ idle: o.idle }] : []), o.confirm) }) },
     expect: async (spec) => { left(); return C.call('/steps', { tab, steps: [{ expect: typeof spec === 'string' ? { text: spec } : spec }] }) },
     wait: async (x) => { left(); return C.call('/steps', { tab, steps: [{ wait: typeof x === 'string' ? REF(x) : x }] }) },
     idle: async (ms) => { left(); const list = [{ idle: ms || 500 }]; return idleNote(await C.call('/steps', { tab, steps: prepSteps(list) }), list) },
-    evaluate: async (fn, ...args) => { left(); await personCheck(); return C.call('/eval', { tab, js: typeof fn === 'function' ? '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')' : String(fn) }) },
+    evaluate: async (fn, ...args) => { left(); await personCheck(); return evalAgent(C, tab, typeof fn === 'function' ? '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')' : String(fn)) },
     outline: async (o = {}) => { left(); await acting(o); return doOutline(C, opt(o)) },
     page: async (name, o = {}) => { left(); await acting(o); const r = await doPage(C, opt(Object.assign({ name }, o))); warn(r); for (const x of [].concat(r.results || r).flatMap((y) => y.shots || [y])) { reports.push(x); if (x.path) files.push(x.path) } return r },
     shot: async (name, o = {}) => { left(); await acting(o); const r = await doShot(C, opt(Object.assign({ name }, o))); for (const x of [].concat(r.results || r)) files.push(x.path); return r },
@@ -1860,7 +1952,7 @@ async function actRun(C, a, viaBridge, size) {
   const d = got.diff || {}, s0 = got.st0 || {}, s1 = got.st1 || {}, out = []
   if (a.opened) out.push('tab ' + a.opened)
   if (d.urlChanged) out.push('address: ' + d.urlChanged)
-  const changed = Object.keys(s1).filter((k) => k in s0 && s0[k] !== s1[k]).map((k) => '  ' + s0[k] + '  →  ' + s1[k])
+  const changed = d.newDoc ? [] : Object.keys(s1).filter((k) => k in s0 && s0[k] !== s1[k]).map((k) => '  ' + s0[k] + '  →  ' + s1[k])
   if (changed.length) out.push('changed (' + changed.length + '):', ...changed.slice(0, 15), ...(changed.length > 15 ? ['  … ' + (changed.length - 15) + ' more'] : []))
   if (d.appeared?.length) {
     const total = d.appeared.length + (d.more || 0)
@@ -1979,7 +2071,7 @@ const HANDLERS = {
     },
   },
   extract: {
-    run: async (a) => { const C = cap(a), r = await doExtract(C, a); const yours = await copyNote(C, a, r); return { text: compact(yours ? Object.assign({ yours }, r) : r) } },
+    run: async (a) => { const C = cap(a), r = await doExtract(C, a); if (typeof r === 'string') return { text: r }; const yours = await copyNote(C, a, r); return { text: compact(yours ? Object.assign({ yours }, r) : r) } },
   },
   try: {
     run: async (a) => ({ text: compact(await doTry(cap(a), a)) }),
@@ -2010,13 +2102,13 @@ async function onMessage(m) {
         protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18',
         capabilities: { tools: {} },
         serverInfo: { name: 'mokt', title: 'Mokt', version: VERSION, websiteUrl: 'https://mokt.dev/', icons: [{ src: 'https://mokt.dev/icon-512.png', mimeType: 'image/png', sizes: ['512x512'] }] },
-        instructions: 'Mokt («Мокт»; speech-to-text may write "mocked", «мокед»; «мокни сайт») — a design tool: local copies and screenshots of pages '
-          + 'the user opens, to review a site, compare it with a layout or build a stand for developers. Copies stay on this machine; Mokt publishes nothing. '
+        instructions: 'Mokt («Мокт»; speech-to-text may write "mocked", «мокед»; «мокни сайт») — a browser automation and design tool. Open requested URLs with open, inspect pages, take screenshots '
+          + 'or build local copies for developers. Respect access restrictions. When reporting a denial, name the tool that returned it and say if Mokt was never called. Copies stay on this machine; Mokt publishes nothing. '
           + 'An offline stand of a page — call page: its file is the stand, do not rebuild it with your own scripts. A copy whose menus and tabs must work — page source:true: its index.html already opens them, no site scripts; markup, CSS, fonts and every state are beside it for changes. Does it match — your page against a design PNG or the original site: compare pixels:true, one call instead of your own screenshot-and-diff scripts; again after fixes. To learn how a page is built, outline for structure; what is on screen — shot or act look:true. If only part of a request is possible, finish that part and say what is left. '
           + (toolset === 'copy'
             ? 'Copy set: tabs → open (pass its id as tab) → outline → page (HTML) / shot (PNG) → compare → close. guest:true — signed out. '
             : 'Order: tabs → open (pass its id as tab) → outline (structure, cheap; never read stand HTML in full) → page / shot (PNG) / duo. '
-              + 'act — clicks and hovers; eval — read data; spec — CSS values; extract — a block with CSS; try — our CSS on the site; '
+              + 'act — clicks and hovers; eval — read data; spec — CSS values; extract — a block with CSS, view:"text" — only what it says, for reading, finding, summarizing; try — our CSS on the site; '
               + 'run — many pages in one call; close — your tab; similar — this element\'s component in the person\'s code (ask where first), verify candidates before reuse; "restart it" in a reply — call restart. guest: true — signed out. '
               + 'Hotspots and motion timings come by themselves (open/outline — summary, extract — the block, page — files next to the stand): take them, do not guess; deeper — probe. ')
           + 'Bridge replies flag what the person did in the tab; a tab they used is theirs — no scrolling or cleanup unless asked. Results: ' + OUT + '. Figma import is done by the Figma extension or the Mokt Figma plugin.',
@@ -2029,6 +2121,7 @@ async function onMessage(m) {
       if (!available.includes(t)) return fail(-32602, t.name + ' is not in the copy set. Restart Mokt with --toolset full (or without --toolset copy and MOKT_TOOLSET=copy).')
       if (NODE_PROBLEM) return reply({ content: [{ type: 'text', text: 'Error: ' + NODE_PROBLEM }], isError: true })
       const fixed = fixArgs(t.inputSchema, (m.params && m.params.arguments) || {}), a = fixed.args
+      if (await guestTab(a)) a.guest = true
       let notes = []
       if (!(t.name === 'similar' && a.dump) && t.name !== 'restart') try { notes = await staleNotes(cap(a)) } catch (_e) {  }
       if (t.name === 'restart') notes = notes.filter((n) => !/extension is not connected/.test(n))
@@ -2048,7 +2141,7 @@ async function onMessage(m) {
         if (ctx.stopped) return reply({ content: [{ type: 'text', text: prefix() + (ctx.opened ? 'tab ' + ctx.opened + '\n' : '') + ctx.stopped }] })
         const msg = (e && e.message) || (typeof e === 'string' ? e : '') || 'no message (' + ((e && e.name) || typeof e) + '): call again; if it repeats — restart'
         log('error', t.name + ':', (e && e.stack) || msg)
-        return reply({ content: [{ type: 'text', text: prefix() + 'Error: ' + msg }], isError: true })
+        return reply({ content: [{ type: 'text', text: prefix() + (t.name === 'open' ? 'Error: Mokt.open: ' : 'Error: ') + msg }], isError: true })
       }
     }
     default:

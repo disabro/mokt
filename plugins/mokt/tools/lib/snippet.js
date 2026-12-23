@@ -281,4 +281,17 @@ async function build(r, opt = {}) {
 
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])) }
 
-module.exports = { build, cleanHtml, bestSrc, mimeOf, markIds, unmarkIds, rules, unionCss, forceCss, skeleton, align, applyIds, idsInfo }
+const FONTS_MAX = 3e6
+async function embedFonts(css, fetcher) {
+  const faces = [], keep = []
+  for (const x of rules(css)) (x.head === '@font-face' ? faces : keep).push(x.text)
+  const one = (f) => cssUrls(f).find((u) => !/\.(eot|svg)([?#]|$)/i.test(u))
+  const urls = [...new Set(faces.map(one).filter(Boolean))]
+  if (!urls.length) return null
+  const got = new Map(); let total = 0
+  const all = await Promise.all(urls.map(async (u) => { try { return [u, await (fetcher || defaultFetch)(u)] } catch (_e) { return [u, null] } }))
+  for (const [u, res] of all) if (res && res.buf && total + res.buf.length <= FONTS_MAX) { total += res.buf.length; got.set(u, 'data:' + mimeOf(u, res.type) + ';base64,' + res.buf.toString('base64')) }
+  if (!got.size) return { css, fonts: '', embedded: 0, linked: urls.length }
+  return { css: keep.join('\n'), fonts: faces.map((f) => { const u = one(f); return got.has(u) ? f.split(u).join(got.get(u)) : f }).join('\n'), embedded: got.size, linked: urls.length - got.size, bytes: total }
+}
+module.exports = { embedFonts, build, cleanHtml, bestSrc, mimeOf, markIds, unmarkIds, rules, unionCss, forceCss, skeleton, align, applyIds, idsInfo }
