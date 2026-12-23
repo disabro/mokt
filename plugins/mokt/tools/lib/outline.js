@@ -196,6 +196,11 @@ function irOutline(o) {
       if (r.width < 48 && r.height < 48) return null
       return (tag === 'IMG' || tag === 'PICTURE' ? 'img' : tag.toLowerCase()) + (e.alt ? ' ' + q(clean(e.alt, 40)) : '') + ' ' + Math.round(r.width) + '×' + Math.round(r.height)
     }
+    if (tag === 'IFRAME') {
+      const r = rect(e); if (r.width < 48 || r.height < 48) return null
+      let src = ''; try { const u = new URL(e.src, location.href); if (/^http/.test(u.protocol)) src = ' ' + clean(u.host + u.pathname, 60) } catch (_e) {}
+      return 'iframe' + (e.title ? ' ' + q(clean(e.title, 40)) : '') + src + ' ' + Math.round(r.width) + '×' + Math.round(r.height) + ' — a page inside, not read' + ref(e)
+    }
     const land = (role && ROLE[role]) || LAND[tag]
     const t = ownText(e)
     if (land) { const r = rect(e); return land + (goodClass(e) ? ' .' + goodClass(e) : '') + (e.getAttribute('aria-label') ? ' ' + q(clean(e.getAttribute('aria-label'), 40)) : '') + ' ' + Math.round(r.width) + '×' + Math.round(r.height) + states(e) + (e.id && !hashy(e.id) ? ' #' + e.id : '') }
@@ -410,8 +415,8 @@ function irOutline(o) {
         if (!push(nd, joined + (count < simple.length ? ' · … ' + (simple.length - count) + ' more' : ''))) return
       } else if (run.length >= 3 && !o.visible && !(unfold && run.some(k => k.querySelector(unfold)))) {
         walk(kids[i], nd, inLayer)
-        const texts = run.slice(1).map((k) => clean(k.innerText, 24)).filter(Boolean)
-        if (!push(nd, '… ×' + (run.length - 1) + ' more like this' + (goodClass(kids[i]) ? ' .' + goodClass(kids[i]) : '') + (texts.length ? ': ' + texts.slice(0, 6).map(q).join(', ') + (texts.length > 6 ? ', …' : '') : ''))) return
+        const texts = run.slice(1).map((k) => [clean(k.innerText, 24), k]).filter((x) => x[0]).slice(0, 7).map(([t, k], n) => (n < 6 ? q(t) + ref(k) : ''))
+        if (!push(nd, '… ×' + (run.length - 1) + ' more like this' + (kids[i].hasAttribute('data-mg') ? '' : ' (first' + ref(kids[i]) + ')') + (goodClass(kids[i]) ? ' .' + goodClass(kids[i]) : '') + (texts.length ? ': ' + texts.slice(0, 6).join(', ') + (texts.length > 6 ? ', …' : '') : ''))) return
       } else for (const k of run) walk(k, nd, inLayer)
       i = j - 1
     }

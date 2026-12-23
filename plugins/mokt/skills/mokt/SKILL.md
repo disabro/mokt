@@ -27,6 +27,21 @@ Read only the part the task needs:
 | Dump format line by line | [references/dump-format.md](references/dump-format.md) |
 | Working next to the official Figma MCP server | [references/figma-mcp.md](references/figma-mcp.md) |
 
+## First, what kind of task is it
+
+Take the short path for the task; load a tool only when its step comes.
+
+| They want | Path | Not needed |
+|---|---|---|
+| To know what is written: read, find, summarize, collect opinions from comments | `extract` `view: "text"` on the block (`main`, the comments, the pointer's element) | outline, screenshots, HTML, their code |
+| One element: a button, card, menu | `extract` with `name`; its states — `hotspots`, `probe` | `page` |
+| The whole page | `page` | extract block by block |
+| To see how it looks | `shot` | HTML |
+| To check a copy | `compare` | your own screenshot scripts |
+
+Comments and feeds load on scroll: open the address in your own tab, `act` `{"scroll": "end"}`, then read; repeat until the
+count stops growing or you have enough, and say how many you read.
+
 ## Rules that always apply
 
 - Start with `tabs`. A `⚠` line about a version (Mokt MCP or the extension changed) — follow it (`restart`, or ask
@@ -49,7 +64,8 @@ Read only the part the task needs:
   search can take minutes on code they no longer use. Call `similar` right away only when they said it exists or asked
   to find it; search only the folder they named, then verify the candidate and reuse it if it matches
   (recipe 14 in [references/recipes.md](references/recipes.md)). A pasted `Mokt pointer` marks elements; the task
-  is in the person's words — go to the `component:` file:line, else find it (recipe 14).
+  is in the person's words — to read or summarize it, `extract` with `view: "text"` and nothing else; to change it, go to the
+  `component:` file:line, else find it (recipe 14).
 - A `localhost` page: its source may be in your folder. When `open` finds the dev server's folder it names it
   (`⚠ this page is your project …`); it does not guess from public domains, and silence is not proof — a signal, not proof: name the folder to the person, and if they
   asked for a copy, make the copy. An earlier copy in the results folder — say its date before reusing it; to see the

@@ -113,7 +113,9 @@ function pageHotspots(o) {
     const g = cursorGroups.get(key) || { els: [], cursor: c.split(',').pop().trim() }
     g.els.push(e); cursorGroups.set(key, g)
   }
-  const cursors = [...cursorGroups.values()].sort((a, b) => b.els.length - a.els.length).map((g) => short(g.els[0]) + (g.els.length > 1 ? ' ×' + g.els.length : '') + ' ' + ref(g.els[0]) + ' · cursor ' + g.cursor + (label(g.els[0]) ? ' "' + label(g.els[0]) + '"' : '') + (g.els[0].hasAttribute('onclick') ? ' · onclick' : ''))
+  const FOCUS = 'a[href],button,input,select,textarea,summary,label,[tabindex],[contenteditable]'
+  const noTab = (e, c) => (/pointer$/.test(c) && !e.closest(FOCUS) && !e.querySelector(FOCUS) ? ' · Tab skips it' : '')
+  const cursors = [...cursorGroups.values()].sort((a, b) => b.els.length - a.els.length).map((g) => short(g.els[0]) + (g.els.length > 1 ? ' ×' + g.els.length : '') + ' ' + ref(g.els[0]) + ' · cursor ' + g.cursor + (label(g.els[0]) ? ' "' + label(g.els[0]) + '"' : '') + (g.els[0].hasAttribute('onclick') ? ' · onclick' : '') + noTab(g.els[0], g.cursor))
 
   const tips = []
   for (const e of scope.querySelectorAll('[title],[data-tooltip],[data-tip],[data-title],[data-original-title]')) {

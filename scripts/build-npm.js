@@ -42,7 +42,7 @@ fs.writeFileSync(path.join(OUT, 'README.md'), `# Mokt
 **See it. Mokt it.** A design tool for people who build interfaces with AI agents — an MCP server that gives
 your agent a designer's eye.
 
-- \`compare\` with \`map: true\` — the discrepancy map: what still differs from the design, worst first, numbered on a
+- \`compare\` with \`map: true\` — the discrepancy map: what still differs from the design, numbered on a
   screenshot; differences you mark as intended stay accepted
 - \`similar\` — the component you already have in your code, with its tokens and variants, so the agent reuses it
 - \`extract\` with \`snippet: true\` — a block as one HTML file to polish without rebuilds, then back into the project

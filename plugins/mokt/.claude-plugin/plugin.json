@@ -1,7 +1,7 @@
 {
   "name": "mokt",
   "displayName": "Mokt",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "description": "A design tool for building interfaces with AI agents — the discrepancy map, your own components first, snippets without rebuilds, the real design of live pages: the mokt MCP server and the mokt skill.",
   "author": {
     "name": "Denis Zhelonkin",

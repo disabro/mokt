@@ -9,7 +9,7 @@ const STEPS_FULL = {
   description: 'Ordered steps, one per object. {"click":".sel" | "@12" | {"text":"Analytics","within":"main","role":"tab"}} ("input":"cdp": real mouse), '
     + '{"submit":"form"}, {"hover":".sel"}, {"type":".sel","text":"…"} (real input), {"key":"Enter" | "Control+a"}, '
     + '{"wait":".sel" | 500}, {"scroll":".sel" | "end"}, {"expect":{"selector":"…","text":"…"}} (error on mismatch), {"idle":500} (network quiet), {"eval":"js"}, {"hide":".sel"}, '
-    + '{"freeze":true} (bridge, right after hover or click). @N expires on reload; several matches — first visible.',
+    + '{"freeze":true} (bridge, after hover or click; stays on). @N expires on reload; several matches — first visible.',
   items: { type: 'object' },
 }
 const STEPS = { type: 'array', description: 'Before: act steps [{"click":"@12"}]', items: { type: 'object' } }
@@ -57,7 +57,7 @@ const TOOLS = [
   },
   {
     name: 'open',
-    description: 'Open a URL in a new background tab and wait for load. Returns tabId (pass as tab; close with close) and hotspots. tab reuses a tab. Sign-in: the person signs in there. Example: {"url":"https://example.com"}',
+    description: 'Open via Mokt in a new background tab. Waits for load. Returns tabId (pass as tab; close with close) and hotspots. tab reuses a tab. Sign-in: the person signs in there. Example: {"url":"https://example.com"}',
     inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'Page address' }, tab: TAB, sameTab: { type: 'boolean', description: 'Use the active tab' }, foreground: { type: 'boolean', description: 'bridge: make it active' }, newWindow: { type: 'boolean', description: 'bridge: in its own background window' }, guest: GUEST }, required: ['url'] },
   },
   {
@@ -156,7 +156,7 @@ const TOOLS = [
   {
     name: 'extract',
     description: 'One block to study or rebuild with your components: editable HTML and CSS, with hover styles, fonts and animations. view:"lean" — a lighter overview. snippet:true — one offline file to hand off or polish, with states. Example: {"tab":412,"select":"@7","name":"card"}',
-    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N' }, name: { type: 'string', description: 'File name' }, url: URL_P, tab: TAB, reveal: REVEAL_X, steps: STEPS, viewport: VIEWPORT, inline: { type: 'boolean', description: 'Return HTML and CSS in the reply' }, view: { type: 'string', enum: ['lean'], description: 'lean: overview to read — big SVG, data: images and long URLs as refs; files stay full' }, snippet: { type: 'boolean', description: 'One offline *.mokt.html; original kept to compare the returned file' }, states: { type: 'array', items: { type: 'object' }, description: 'snippet: [{"name":"Open","steps":[…]},{"name":"Hover","hover":".btn"}]' }, credit: { type: 'boolean', description: 'snippet: false drops "Made with Mokt MCP"' }, switcher: { type: 'boolean', description: 'snippet: false — no state bar; states open by #name' }, scroll: SCROLL_P, guest: GUEST, motion: MOTION, out: OUT_P }, required: ['select'] },
+    inputSchema: { type: 'object', properties: { select: { type: 'string', description: 'Block CSS selector or @N' }, name: { type: 'string', description: 'File name' }, url: URL_P, tab: TAB, reveal: REVEAL_X, steps: STEPS, viewport: VIEWPORT, inline: { type: 'boolean', description: 'Return HTML and CSS in the reply' }, view: { type: 'string', enum: ['lean', 'text'], description: 'lean: code to read, heavy parts as refs; text: visible text and full link URLs' }, snippet: { type: 'boolean', description: 'One offline *.mokt.html; original kept to compare the returned file' }, states: { type: 'array', items: { type: 'object' }, description: 'snippet: [{"name":"Open","steps":[…]},{"name":"Hover","hover":".btn"}]' }, credit: { type: 'boolean', description: 'snippet: false drops "Made with Mokt MCP"' }, switcher: { type: 'boolean', description: 'snippet: false — no state bar; states open by #name' }, scroll: SCROLL_P, guest: GUEST, motion: MOTION, out: OUT_P }, required: ['select'] },
   },
   {
     name: 'try',
