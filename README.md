@@ -14,6 +14,10 @@ When you describe an element in words, the agent has to find it first. Point at 
 The agent gets the page address and the exact element, so it goes straight there. You need both the extension and the
 Mokt plugin or MCP server.
 
+## Why Mokt
+
+Designing for a website? Work on it right in the browser: take a component, improve it, compare, put it back.
+
 ## Tested on ten models
 
 Each model saved the same pricing card from GitHub as an HTML file with and without Mokt, three runs each.
