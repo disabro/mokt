@@ -1,6 +1,6 @@
 # Mokt — Privacy Policy
 
-Effective 10 December 2026, updated 12 December 2026. Applies to the Mokt MCP server (`mokt`)
+Effective 10 December 2026, updated 24 December 2026. Applies to the Mokt MCP server (`mokt`)
 and the Mokt skill, in Claude Code, Codex and ChatGPT, and to the Mokt extension for Chrome. The same text is at https://mokt.dev/privacy/.
 
 ## In short
@@ -14,7 +14,7 @@ Mokt does not receive, collect or store any data about you or about what you do 
   window on your computer and reads its structure, styles, images and fonts. Requests go directly from your
   computer to that site, as when you visit it yourself.
 - **Results.** Captured pages, PNG screenshots and reports are saved as files on your computer, by default in
-  `~/Downloads/mokt`. Service files (settings, logs, the temporary Chrome profile) live in `~/.mokt`.
+  `~/Downloads/mokt`. Service files (settings, logs, Mokt's own Chrome profile with the sign-ins you make there) live in `~/.mokt`.
 - **Form fields.** Passwords are not saved in captures, and hidden fields with tokens are cleared.
 
 ## Who receives the data
