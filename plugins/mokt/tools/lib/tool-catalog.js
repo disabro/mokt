@@ -7,7 +7,7 @@ const CONFIRM = { type: 'boolean', description: 'Allow irreversible steps in thi
 const STEPS_FULL = {
   type: 'array',
   description: 'Ordered steps, one per object. {"click":".sel" | "@12" | {"text":"Analytics","within":"main","role":"tab"}} ("input":"cdp": real mouse), '
-    + '{"submit":"form"}, {"hover":".sel"}, {"type":".sel","text":"…"} (real input), {"key":"Enter" | "Control+a"}, '
+    + '{"submit":"form"}, {"hover":<as click>}, {"type":".sel","text":"…"} (real input), {"key":"Enter" | "Control+a"}, '
     + '{"wait":".sel" | 500}, {"scroll":".sel" | "end"}, {"expect":{"selector":"…","text":"…"}} (error on mismatch), {"idle":500} (network quiet), {"eval":"js"}, {"hide":".sel"}, '
     + '{"freeze":true} (bridge, after hover or click; stays on). @N expires on reload; several matches — first visible.',
   items: { type: 'object' },

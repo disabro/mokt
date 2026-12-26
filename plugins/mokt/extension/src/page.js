@@ -161,11 +161,10 @@ async function moktPage(opts) {
     }
     if (tag === 'source' && o.parentElement && o.parentElement.localName === 'picture') { kill.push(c); return }
     if (tag === 'input') {
-      const type = (o.type || '').toLowerCase()
+      const type = (o.type || '').toLowerCase(), secret = moktSecret(o)
       if (type === 'image' && o.src) c.setAttribute('src', toData(o.src))
       if (type === 'checkbox' || type === 'radio') { if (o.checked) c.setAttribute('checked', ''); else c.removeAttribute('checked') }
-      else if (type === 'password') c.removeAttribute('value')
-      else if (type === 'hidden' && /csrf|xsrf|token/i.test((o.name || '') + ' ' + (o.id || ''))) c.removeAttribute('value')
+      else if (secret === 'passwords' || secret === 'tokens') c.removeAttribute('value')
       else if (type !== 'file') c.setAttribute('value', o.value)
     }
     if (tag === 'textarea') c.textContent = o.value

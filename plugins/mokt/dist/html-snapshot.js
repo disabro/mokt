@@ -1,5 +1,68 @@
 // window.__irSnapshot(el) → { text, files, warnings, nodes }; window.__irZip(files) → Blob
 (() => {
+
+function fontOf(e, cs) {
+  const memo = fontOf.memo = fontOf.memo || new Map()
+  const bare = (f) => f.replace(/^["']|["']$/g, '').trim()
+  const list = (cs.fontFamily.match(/"[^"]*"|'[^']*'|[^,]+/g) || []).map((x) => x.trim()).filter(Boolean)
+  if (!list.length) return ''
+  const generic = (f) => /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|fangsong|system-ui|ui-[a-z-]+|-apple-system|BlinkMacSystemFont)$/i.test(f)
+  if (generic(list[0])) return bare(list[0])
+  let text = ''
+  for (const x of e.childNodes) if (x.nodeType === 3) text += x.data
+  if (!text.trim()) text = e.innerText || e.value || e.placeholder || ''
+  const count = new Map()
+  for (const c of text.slice(0, 2000)) if (!/[\s\p{C}\p{M}]/u.test(c)) count.set(c, (count.get(c) || 0) + 1)
+  if (!count.size) for (const c of 'Hamburgefonstiv') count.set(c, 1)
+  let left = [...count].sort((a, b) => b[1] - a[1]).slice(0, 60).map((x) => x[0])
+  const pre = (cs.fontStyle === 'normal' ? '' : 'italic ') + cs.fontWeight + ' 40px ', key = pre + cs.fontFamily + '|' + left.join('')
+  if (memo.has(key)) return memo.get(key)
+  const cx = fontOf.cx = fontOf.cx || Object.assign(document.createElement('canvas'), { width: 80, height: 60 }).getContext('2d', { willReadFrequently: true })
+  const wide = (f, c) => { cx.font = pre + f; return cx.measureText(c).width }
+  const pixels = (f, c) => { cx.font = pre + f; cx.clearRect(0, 0, 80, 60); cx.fillText(c, 10, 45); return cx.getImageData(0, 0, 80, 60).data.join() }
+  const draws = (f, c) => {
+    if (/[!-~\p{sc=Latin}\p{sc=Cyrillic}\p{sc=Greek}]/u.test(c) && wide('monospace', c) !== wide('serif', c)) return wide(f + ', monospace', c) === wide(f + ', serif', c)
+    const mine = pixels(f + ', serif', c)
+    return ['serif', 'sans-serif', 'monospace'].every((g) => pixels(g, c) !== mine) || null
+  }
+  const faces = new Map()
+  for (const x of document.fonts) { const k = bare(x.family).toLowerCase(); faces.set(k, (faces.get(k) || []).concat(x)) }
+  const got = new Map(), add = (name, c) => got.set(name, (got.get(name) || 0) + count.get(c))
+  const same = new Set(), maybe = new Set()
+  const guess = (c) => same.has(c) && [...maybe].join(' or ') + ' (not certain)'
+  for (const f of list) {
+    if (!left.length) break
+    if (generic(f)) { for (const c of left) add(guess(c) || bare(f), c); left = []; break }
+    const own = faces.get(bare(f).toLowerCase())
+    left = left.filter((c) => {
+      if (own && !document.fonts.check(pre + f, c)) {
+        if (own.every((x) => x.status === 'error')) return true
+        add(bare(f) + ' (not loaded yet)', c); return false
+      }
+      const d = draws(f, c)
+      if (d) add(bare(f), c)
+      else if (d === null && !own && draws(f, 'H')) { same.add(c); maybe.add(bare(f)) }
+      return !d
+    })
+  }
+  for (const c of left) add(guess(c) || bare(list[0]) + ' (not available, browser fallback)', c)
+  const name = [...got].sort((a, b) => b[1] - a[1])[0][0]
+  memo.set(key, name)
+  return name
+}
+
+function moktSecret(e) {
+  if (e.localName !== 'input') return ''
+  if (e.type === 'hidden') return /csrf|xsrf|token/i.test((e.name || '') + ' ' + (e.id || '')) ? 'tokens' : 'hidden'
+  const seen = window.__mgSecret || (window.__mgSecret = new WeakSet())
+  if (e.type === 'password' || /(?:current|new)-password/i.test(e.getAttribute('autocomplete') || '')) { seen.add(e); return 'passwords' }
+  return seen.has(e) ? 'passwords' : ''
+}
+function moktValue(e) { return moktSecret(e) === 'passwords' ? '' : e.value }
+function moktCleanCopy(live, copy) {
+  const list = (r) => [r, ...r.querySelectorAll('input')], from = list(live)
+  list(copy).forEach((c, i) => { if (/^(passwords|tokens)$/.test(moktSecret(from[i]))) c.removeAttribute('value') })
+}
   const WEIGHTS = { 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black' }
   const INLINE = new Set(['B', 'I', 'STRONG', 'EM', 'SPAN', 'A', 'BR', 'U', 'S', 'SMALL', 'SUP', 'SUB', 'CODE', 'LABEL'])
   const r2 = (v) => Math.round(v * 100) / 100
@@ -153,6 +216,7 @@
   async function snapshot(d, w, pick, prefix) {
     const pre = prefix || ''
     const files = {}, warnings = [], ids = []
+    fontOf.memo = null
     let n = 0, svgN = 0, imgN = 0
     const alias = (real) => { ids.push('#' + (n + 1) + ' ' + real); return '#' + (++n) }
     const body = d.body
@@ -187,34 +251,40 @@
       for (const sg of segs) {
         let t = sg.text === '\n' ? '\n' : sg.text.replace(/\s+/g, ' ')
         if ((out === '' || /[ \n]$/.test(out)) && t.startsWith(' ')) t = t.slice(1)
-        runs.push({ start: out.length, end: out.length + t.length, cs: sg.cs })
+        runs.push({ start: out.length, end: out.length + t.length, cs: sg.cs, own: t })
         out += t
       }
       const text = out.replace(/\s+$/, '')
-      const kept = runs.map((r) => ({ start: r.start, end: Math.min(r.end, text.length), cs: r.cs })).filter((r) => r.end > r.start)
+      const kept = runs.map((r) => ({ start: r.start, end: Math.min(r.end, text.length), cs: r.cs, own: r.own })).filter((r) => r.end > r.start)
       const look = (c) => [c.color, c.fontFamily, c.fontWeight, c.fontSize, c.fontStyle, c.textDecorationLine].join('|')
       if (new Set(kept.map((r) => look(r.cs))).size < 2) return null
-      const base = kept.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a)).cs
-      const font = (c) => fontOf(c).replace(/\/.*$/, '')
+      const main = kept.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a)), base = main.cs
+      const font = (r) => fontLine(r.cs, r.own).replace(/\/.*$/, '')
       const ranges = []
       for (const r of kept) {
         if (look(r.cs) === look(base)) continue
         const parts = []
         const c = cssColor(r.cs.color); if (c && c !== cssColor(base.color)) parts.push('color ' + c)
-        if (font(r.cs) !== font(base)) parts.push('font ' + font(r.cs))
+        if (font(r) !== font(main)) parts.push('font ' + font(r))
         const dec = /underline|line-through/.exec(r.cs.textDecorationLine || '')
         if (dec && !(base.textDecorationLine || '').includes(dec[0])) parts.push(dec[0] === 'underline' ? 'underline' : 'strikethrough')
         if (parts.length) ranges.push('[' + r.start + ', ' + r.end + ') · ' + parts.join(' · '))
       }
-      return { text, base, ranges }
+      return { text, base, own: main.own, ranges }
     }
-    const fontOf = (cs) => {
-      const fam = (cs.fontFamily.split(',')[0] || 'Inter').replace(/["']/g, '').trim()
+    const familyOf = (cs, own) => {
+      const first = (cs.fontFamily.split(',')[0] || 'Inter').replace(/["']/g, '').trim()
+      const drawn = fontOf({ childNodes: [{ nodeType: 3, data: own }] }, cs).replace(/( or .*)? \((not certain|not loaded yet|not available, browser fallback)\)$/, '')
+      return !drawn || /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|fangsong|system-ui|ui-[a-z-]+|-apple-system|BlinkMacSystemFont)$/i.test(drawn) ? first : drawn
+    }
+    const fontLine = (cs, own) => {
+      const fam = familyOf(cs, own)
       let style = WEIGHTS[Math.round(parseInt(cs.fontWeight) / 100) * 100] || 'Regular'
       if (cs.fontStyle === 'italic') style = style === 'Regular' ? 'Italic' : style + ' Italic'
       const lh = cs.lineHeight === 'normal' ? r2(parseFloat(cs.fontSize) * 1.2) + 'px (resolved from auto)' : px(cs.lineHeight) + 'px'
       return fam + ' ' + style + ' ' + px(cs.fontSize) + 'px/' + lh
     }
+    const fontWithin = (run, block, own) => fontLine(run, own).replace(/\/[^/]*$/, '') + fontLine(block, own).replace(/^.*\//, '/')
 
     function dataUriBytes(u) {
       const m = /^data:([^;,]*)((?:;[^;,]*)*),([\s\S]*)$/.exec(u)
@@ -712,7 +782,7 @@
         const runs = textRuns(el, cs), bcs = runs ? runs.base : cs
         const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2
         const multi = tr.height > lh * 1.5
-        t.props.push(['sizing', multi ? 'FIXED × HUG' : 'HUG × HUG'], ['text', '"' + (runs ? runs.text : el.innerText.replace(/\s+/g, ' ').trim()) + '"'], ['font', fontOf(bcs).replace(/\/.*$/, '') + fontOf(cs).slice(fontOf(cs).indexOf('/'))])
+        t.props.push(['sizing', multi ? 'FIXED × HUG' : 'HUG × HUG'], ['text', '"' + (runs ? runs.text : el.innerText.replace(/\s+/g, ' ').trim()) + '"'], ['font', fontWithin(bcs, cs, runs ? runs.own : el.innerText)])
         if (multi) t.props.push(['autoResize', 'HEIGHT, fixedWidth: ' + Math.ceil(tr.width)])
         const col = textFill || cssColor(bcs.color); if (col) t.props.push(['color', col])
         if (runs) for (const rg of runs.ranges) t.props.push(['range', rg])
@@ -728,8 +798,7 @@
         const bcs = runs ? runs.base : cs
         P('sizing', 'HUG × HUG')
         P('text', '"' + text + '"')
-        const fb = fontOf(bcs), fp = fontOf(cs)
-        P('font', fb.replace(/\/.*$/, '') + fp.slice(fp.indexOf('/')))
+        P('font', fontWithin(bcs, cs, runs ? runs.own : text))
         const col = textFill || cssColor(bcs.color); if (col) P('color', col)
         if (runs) for (const rg of runs.ranges) P('range', rg)
         const ta = { center: 'CENTER', right: 'RIGHT', end: 'RIGHT', justify: 'JUSTIFIED' }[cs.textAlign]; if (ta) P('textAlign', ta)
@@ -872,7 +941,7 @@
           const lb3 = lineBox(tr, cs)
           const t = { type: 'TEXT', name: 'text', alias: alias('html:text'), w: Math.round(tr.width), h: lb3.h, props: [], children: [] }
           if (!myFlex) t.props.push(['position', '(' + Math.round(tr.left - r.left) + ', ' + Math.round(lb3.top - r.top) + ')'])
-          t.props.push(['sizing', 'HUG × HUG'], ['text', '"' + c.textContent.replace(/\s+/g, ' ').trim() + '"'], ['font', fontOf(cs)])
+          t.props.push(['sizing', 'HUG × HUG'], ['text', '"' + c.textContent.replace(/\s+/g, ' ').trim() + '"'], ['font', fontLine(cs, c.textContent)])
           const col = textFill || cssColor(cs.color); if (col) t.props.push(['color', col])
           const tsh = textShadow(cs); if (tsh) t.props.push(['effect', tsh])
           m.children.push(t)

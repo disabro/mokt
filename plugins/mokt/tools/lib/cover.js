@@ -50,7 +50,7 @@ async function pageCoverCheck(o, mark) {
   if (layer.matches(SEL)) found.push(layer)
   walk(layer); if (layer.shadowRoot) walk(layer.shadowRoot)
   const seen = (x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !off(r) && (!x.checkVisibility || x.checkVisibility({ visibilityProperty: true, opacityProperty: true })) }
-  const label = (x) => clean(x.getAttribute('aria-label') || x.innerText || x.value || x.title || (x.getRootNode().host && x.getRootNode().host.innerText) || '', 40)
+  const label = (x) => clean(x.getAttribute('aria-label') || x.innerText || moktValue(x) || x.title || (x.getRootNode().host && x.getRootNode().host.innerText) || '', 40)
   const btn = (x) => !x.matches('a[href], [role=link]')
   let over = layer.matches('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]')
   for (let x = top; x && !over; x = x === layer ? null : x.parentElement) over = /fixed|sticky/.test(getComputedStyle(x).position)
@@ -89,4 +89,5 @@ function pageCoverReached(o, mark) {
   throw new Error(mark + o.i + ': the click went to ' + who + ', not the target')
 }
 
-module.exports = { COVERED, MISSED, pageCoverCheck, pageCoverReached }
+const { SECRET_JS } = require('./secret.js')
+module.exports = { COVERED, MISSED, pageCoverCheck: { toString: () => '(o, mark) => { ' + SECRET_JS + '\nreturn (' + pageCoverCheck + ')(o, mark) }' }, pageCoverReached }

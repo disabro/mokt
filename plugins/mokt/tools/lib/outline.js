@@ -137,7 +137,7 @@ function irOutline(o) {
   const captions = new Map()
   function label(e) {
     if (!captions.has(e)) {
-      const text = e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') ||
+      const text = e.getAttribute('aria-label') || e.innerText || moktValue(e) || e.getAttribute('title') ||
         e.getAttribute('placeholder') || e.getAttribute('alt')
       captions.set(e, clean(text, 50))
     }
@@ -145,7 +145,19 @@ function irOutline(o) {
   }
   let next = 0
   for (const x of document.querySelectorAll('[data-mg]')) next = Math.max(next, +x.getAttribute('data-mg') || 0)
-  const ref = (e) => { if (!e.hasAttribute('data-mg')) e.setAttribute('data-mg', ++next); return ' @' + e.getAttribute('data-mg') }
+  const stamp = (e) => { if (!e.hasAttribute('data-mg')) e.setAttribute('data-mg', ++next); return ' @' + e.getAttribute('data-mg') }
+  const out = [], lost = new Map(), rows = new Map(), shadows = [], T0 = performance.now()
+  let total = 0, cap = Infinity, capped = 0, inside = 0, deeper = 0, folded = 0, small = 0, late = false
+  const full = () => inside > 0 || total >= cap || out.length >= MAX
+  const add = (m, k, n) => m.set(k, (m.get(k) || 0) + n)
+  const KIND = /^(link|button|tab|menuitem|option|toggle|summary|field|text|img|svg|canvas|video|iframe|label|section|list|table)\b/
+  const kindOf = (s) => (/^h[1-6] /.test(s) ? 'heading' : (KIND.exec(s) || ['', 'other'])[1])
+  const push = (d, s) => {
+    if (inside) deeper++
+    else if (total >= cap) capped++
+    else { total++; if (out.length < MAX) out.push('  '.repeat(d) + s); else { add(lost, kindOf(s), 1); if (performance.now() - T0 > 3000) late = true } }
+  }
+  const ref = (e) => (full() && !e.hasAttribute('data-mg') ? ' @0' : stamp(e))
   const textCount = new Map()
   const controls = 'a[href], button, [role=button], [role=tab], [role=menuitem], [role=option], [role=link], [role=checkbox], [role=switch], summary, input, select, textarea, [onclick], [tabindex="0"]'
   const interactive = (e) => e.matches(controls)
@@ -178,7 +190,7 @@ function irOutline(o) {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
       const type = tag === 'INPUT' ? (e.type || 'text') : tag.toLowerCase()
       const lab = (e.labels && e.labels[0] && clean(e.labels[0].innerText, 40)) || e.getAttribute('aria-label') || e.placeholder || e.name || ''
-      const val = type === 'password' ? '' : clean(tag === 'SELECT' ? (e.selectedOptions[0] || {}).text || '' : e.value, 30)
+      const val = clean(tag === 'SELECT' ? (e.selectedOptions[0] || {}).text || '' : moktValue(e), 30)
       return 'field:' + type + ' ' + q(lab) + (val ? ' = ' + q(val) : '') + states(e) + ref(e)
     }
     if (modalOnly && (e === modal || e.matches('[tabindex="0"],[onclick]') && e.querySelector(controls))) {
@@ -194,7 +206,10 @@ function irOutline(o) {
     if (tag === 'IMG' || tag === 'svg' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'PICTURE') {
       const r = rect(e)
       if (r.width < 48 && r.height < 48) return null
-      return (tag === 'IMG' || tag === 'PICTURE' ? 'img' : tag.toLowerCase()) + (e.alt ? ' ' + q(clean(e.alt, 40)) : '') + ' ' + Math.round(r.width) + '×' + Math.round(r.height)
+      const pic = tag === 'PICTURE' ? e.querySelector('img') || e : e, img = tag === 'IMG' || tag === 'PICTURE'
+      const name = pic.alt || pic.getAttribute('aria-label') || pic.getAttribute('title') || ''
+      return (img ? 'img' : tag.toLowerCase()) + (name ? ' ' + q(clean(name, 40)) : '') + ' ' + Math.round(r.width) + '×' + Math.round(r.height)
+        + (tag === 'CANVAS' ? ' — not read' + ref(e) : img && !name ? ' — no alt' + ref(e) : '')
     }
     if (tag === 'IFRAME') {
       const r = rect(e); if (r.width < 48 || r.height < 48) return null
@@ -321,10 +336,16 @@ function irOutline(o) {
     return text + (scrolls.get(e) || '')
   }
 
+  const closed = window.__mgClosed
+  const target = (text) => / @\d+/.test(text) && !/^(img|canvas) /.test(text)
   const labels = new Map()
   function describe(e) {
     if (labels.has(e)) return labels.get(e) || (scrolls.has(e) ? short(e) : null)
-    const base = line(e)
+    let base = line(e)
+    if (closed && closed.has(e)) {
+      const r = rect(e)
+      base = (base || short(e) + ' ' + Math.round(r.width) + '×' + Math.round(r.height)).replace(/( @\d+)?$/, (at) => ' — closed shadow DOM, not read' + (at || ref(e)))
+    }
     const text = base || (scrolls.has(e) ? short(e) : null)
     labels.set(e, text)
     return text
@@ -339,7 +360,7 @@ function irOutline(o) {
       const m = view(modal)
       if (modal.matches(':modal') || a.l >= m.l && a.r <= m.r && a.t >= m.t && a.b <= m.b && !e.children.length) return false
     }
-    if (a.on && (interactive(e) || e.hasAttribute('aria-label') && / @\d+/.test(describe(e) || ''))) {
+    if (a.on && (interactive(e) || e.hasAttribute('aria-label') && target(describe(e) || ''))) {
       const hit = cover(e)
       if ((o.visible && hit.full) || (!o.covered && under.has(e))) return false
     }
@@ -373,18 +394,17 @@ function irOutline(o) {
     return kind === 'link' && (name || o.appeared) ? q(name) : '(icon ' + (name || '?') + ')'
   }
   function format(e, s) {
+    if (full()) return s
     if (repeated.has(e)) {
       const title = context(e)
       if (title) s = s.replace(/^(button|link) "[^"]*"/, part => part + ' (in: ' + title + ')')
     }
-    return annotate(e, s, / @\d+/.test(s))
+    return annotate(e, s, target(s))
   }
   const shape = (e) => e.tagName + '.' + goodClass(e) + '(' + [...e.children].slice(0, 6).map((c) => c.tagName + '.' + goodClass(c)).join(',') + ')'
-  const out = []; let cut = false
-  const push = (d, s) => { if (out.length >= MAX) { cut = true; return false } out.push('  '.repeat(d) + s); return true }
   const layers = []
   function walk(e, d, inLayer) {
-    if (cut || SKIP.has(e.tagName) || !visible(e) || (EXCL && e !== root && e.matches(EXCL))) return
+    if (late || SKIP.has(e.tagName) || !visible(e) || (EXCL && e !== root && e.matches(EXCL))) return
     const s = cs(e)
     if (e !== root && !inLayer && (s.position === 'fixed' || (s.position === 'absolute' && +s.zIndex >= 100)) && rect(e).width > 40) {
       layers.push(e); return
@@ -394,9 +414,18 @@ function irOutline(o) {
     if (!base && e !== root && e.tagName === 'DIV' && (e.id || goodClass(e)) && (cutHere(e) || clipHere(e))) base = short(e)
     const l = base && (!o.visible || view(e).on) ? format(e, base) : null
     const nd = l ? d + 1 : d
-    if (l && !push(d, l)) return
-    if (d > DEPTH) return
+    if (l) push(d, l)
+    if (!base && !full() && /^(IMG|svg|CANVAS|VIDEO|PICTURE)$/.test(e.tagName)) small++
+    if (e.shadowRoot && !full() && [...e.shadowRoot.querySelectorAll('*')].some((x) => !SKIP.has(x.tagName) && x.tagName !== 'SLOT' && (ownText(x) || x.matches(controls + ',img,svg,canvas,video,iframe')) && visible(x))) shadows.push(e)
     if (l && !(modalOnly && e.querySelector(controls)) && /^((link|button|tab|menuitem|option|toggle|summary|h[1-6]|img|text) |field:)/.test(l)) return
+    if (d > DEPTH && !inside) {
+      deeper = 0; inside++; kidsOf(e, nd, inLayer); inside--
+      if (deeper) push(nd, '… ' + deeper + ' more lines inside — select:"' + ref(e).trim() + '"')
+      return
+    }
+    kidsOf(e, nd, inLayer)
+  }
+  function kidsOf(e, nd, inLayer) {
     const kids = [...e.children].filter(keep)
     for (let i = 0; i < kids.length; i++) {
       let j = i + 1; const sh = shape(kids[i])
@@ -404,7 +433,8 @@ function irOutline(o) {
       const run = kids.slice(i, j)
       if (!o.covered && !o.visible && !modal && run.length > 60 && /^(BUTTON|A|INPUT)$/.test(run[0].tagName) &&
         (run[0].tagName !== 'A' || run.every((k) => k.hasAttribute('href')))) {
-        if (!push(nd, run.slice(0, 8).map((k) => format(k, describe(k))).join(' · ') + ' · … ' + (run.length - 8) + ' more')) return
+        if (!full()) add(rows, { BUTTON: 'button', A: 'link', INPUT: 'field' }[run[0].tagName], run.length - 8)
+        push(nd, run.slice(0, 8).map((k) => format(k, describe(k))).join(' · ') + ' · … ' + (run.length - 8) + ' more')
         i = j - 1
         continue
       }
@@ -412,34 +442,41 @@ function irOutline(o) {
       if (run.length >= 2 && simple.every(Boolean) && (!o.visible || run.every((k) => view(k).on))) {
         const count = simple.join(' · ').length > 600 && !o.covered && !modalOnly ? 8 : simple.length
         const joined = simple.slice(0, count).map((x, n) => format(run[n], x)).join(' · ')
-        if (!push(nd, joined + (count < simple.length ? ' · … ' + (simple.length - count) + ' more' : ''))) return
+        if (!full()) for (const x of simple.slice(count)) add(rows, kindOf(x), 1)
+        push(nd, joined + (count < simple.length ? ' · … ' + (simple.length - count) + ' more' : ''))
       } else if (run.length >= 3 && !o.visible && !(unfold && run.some(k => k.querySelector(unfold)))) {
         walk(kids[i], nd, inLayer)
         const texts = run.slice(1).map((k) => [clean(k.innerText, 24), k]).filter((x) => x[0]).slice(0, 7).map(([t, k], n) => (n < 6 ? q(t) + ref(k) : ''))
-        if (!push(nd, '… ×' + (run.length - 1) + ' more like this' + (kids[i].hasAttribute('data-mg') ? '' : ' (first' + ref(kids[i]) + ')') + (goodClass(kids[i]) ? ' .' + goodClass(kids[i]) : '') + (texts.length ? ': ' + texts.slice(0, 6).join(', ') + (texts.length > 6 ? ', …' : '') : ''))) return
+        if (!full()) folded += run.length - 1
+        push(nd, '… ×' + (run.length - 1) + ' more like this' + (kids[i].hasAttribute('data-mg') ? '' : ' (first' + ref(kids[i]) + ')') + (goodClass(kids[i]) ? ' .' + goodClass(kids[i]) : '') + (texts.length ? ': ' + texts.slice(0, 6).join(', ') + (texts.length > 6 ? ', …' : '') : ''))
       } else for (const k of run) walk(k, nd, inLayer)
       i = j - 1
     }
   }
   const de = document.documentElement
-  out.push('page ' + q(clean(document.title, 70)) + ' ' + location.href.slice(0, 100) + ' · window ' + innerWidth + '×' + innerHeight + ' · height ' + de.scrollHeight + (scrollY ? ' · scrolled ' + Math.round(scrollY) : ''))
+  push(0, 'page ' + q(clean(document.title, 70)) + ' ' + location.href.slice(0, 100) + ' · window ' + innerWidth + '×' + innerHeight + ' · height ' + de.scrollHeight + (scrollY ? ' · scrolled ' + Math.round(scrollY) : ''))
   const height = de.scrollHeight, space = height - H, screens = Math.max(1, Math.ceil(height / H))
   out[0] += ' · ' + (scrollY <= 1 ? 'top' : scrollY >= space - 1 ? 'bottom' : '~' + Math.round(scrollY * 100 / space) + '%') + ' · ~' + screens + (screens === 1 ? ' screen' : ' screens')
   if (modal && root.contains(modal)) walk(modal, 0, true)
   if (root !== modal && keep(root)) walk(root, 0, modal?.contains(root))
 
-  if (layers.length && !cut) {
-    out.push('layers over the page:')
-    for (const e of layers.slice(0, 15)) {
-      const r = rect(e)
+  if (layers.length) {
+    push(0, 'layers over the page:')
+    let n = 0; const rest = []
+    for (let i = 0; i < layers.length; i++) {
+      const e = layers[i], r = rect(e)
+      if (n >= 15) { if (!o.visible || view(e).on) rest.push(e); continue }
+      n++
       const l = (line(e) || 'layer ' + Math.round(r.width) + '×' + Math.round(r.height))
       if (o.visible && !view(e).on) continue
       if (modal && !e.contains(modal) && (() => { const a = view(e); return (a.r - a.l) * (a.b - a.t) >= W * H / 2 })()) continue
       push(1, annotate(e, l, true) + ' · ' + cs(e).position + ' z=' + cs(e).zIndex + ' at ' + Math.round(r.left) + ',' + Math.round(r.top) + (/ @\d+$/.test(l) ? '' : ref(e)))
-      const before = out.length
+      cap = total + 60; capped = 0
       for (const k of [...e.children].filter(keep)) walk(k, 2, true)
-      if (out.length - before > 60) out.splice(before + 60, out.length - before - 60, '    …')
+      cap = Infinity
+      if (capped) push(2, '… ' + capped + ' more lines in this layer — select:"' + ref(e).trim() + '"')
     }
+    if (rest.length) push(1, '… ' + rest.length + ' more layers' + (full() ? '' : ' — select:' + rest.slice(0, 5).map((e) => '"' + stamp(e).trim() + '"').join(', ') + (rest.length > 5 ? ', …' : '')))
   }
   if (modal && (!o.appeared || root.contains(modal))) {
     const title = modal.getAttribute('aria-label') || document.getElementById(modal.getAttribute('aria-labelledby') || '')?.innerText
@@ -451,8 +488,16 @@ function irOutline(o) {
         if (!modal.contains(e) && !e.contains(modal) && visible(e)) behind++
       }
       out.splice(1, 0, 'modal ' + q(clean(title, 50)) + ' is open — showing only it · ' + behind + ' controls behind · background:true for all')
-    } else out.splice(1, 0, 'modal open: ' + clean(title, 50) + ' · ' + under.size + ' controls under it are covered')
+    } else out.splice(1, 0, 'modal open: ' + clean(title, 50) + ' · ' + under.size + ' controls under it are covered' + (under.size && !o.covered ? ' (covered:true lists them)' : ''))
   }
-  if (cut) out.push('… cut at ' + MAX + ' lines — narrow select or raise max')
+  const list = (m) => [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => k + ' ' + n).join(', ')
+  if (lost.size) {
+    const n = [...lost.values()].reduce((x, y) => x + y, 0)
+    out.push('… ' + (late ? 'over ' : '') + n + ' more lines not shown (' + list(lost) + ') — ' + (o.appeared ? 'outline select:"' + stamp(root).trim() + '"' : (late ? '' : 'max:' + total + ' shows all, or ') + 'narrow select'))
+  }
+  const hid = [folded && folded + ' folded into "×N more like this" (select one by @N)', rows.size && list(rows) + ' in rows ending "… N more" (covered:true lists them)',
+    small && small + ' pictures under 48 px (extract the block)',
+    shadows.length && shadows.length + ' open shadow DOM (extract view:"text" reads it): ' + shadows.slice(0, 3).map((e) => short(e) + stamp(e)).join(', ') + (shadows.length > 3 ? ', …' : '')].filter(Boolean)
+  if (hid.length && !o.appeared) out.push('not shown: ' + hid.join(' · '))
   return out.join('\n')
 }

@@ -4,11 +4,12 @@ const path = require('node:path')
 const os = require('node:os')
 const crypto = require('node:crypto')
 
+const { safeHtml, safeCss, safeBlock, inScript } = require('./safe-html.js')
 const PER_FILE = 4e6, TOTAL = 20e6
 
 const MIME = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
   woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', ico: 'image/x-icon' }
-const mimeOf = (url, type) => (type && !/octet-stream|text\/plain/.test(type) ? type.split(';')[0].trim()
+const mimeOf = (url, type) => (type && !/octet-stream|text\/plain/.test(type) && /^[\w.+-]+\/[\w.+-]+$/.test(type.split(';')[0].trim()) ? type.split(';')[0].trim()
   : MIME[(/\.([a-z0-9]+)(?:[?#]|$)/i.exec(url) || [])[1]?.toLowerCase()] || 'application/octet-stream')
 
 async function fetchAll(urls, fetcher) {
@@ -77,6 +78,18 @@ function align(a, b, out = new Map(), top = true) {
   }
   return out
 }
+function tree() {
+  for (const e of document.querySelectorAll('[data-mskel]')) e.removeAttribute('data-mskel')
+  let k = 0
+  const skip = /^(SCRIPT|STYLE|TEMPLATE|MOKT-BAR|MOKT-PART|NOSCRIPT)$/
+  const walk = (e) => {
+    e.setAttribute('data-mskel', String(++k))
+    const t = [...e.childNodes].filter((x) => x.nodeType === 3).map((x) => x.data).join(' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+    return { k: String(k), id: e.getAttribute('data-mokt-id'), root: e.hasAttribute('data-mokt-snippet') && e !== document.documentElement, tag: e.localName, cls: [...e.classList].filter((c) => !/^mokt-/.test(c)).join(' '), t, kids: [...e.children].filter((c) => !skip.test(c.tagName)).map(walk) }
+  }
+  if (!document.querySelector('.mg-extract')) document.body.classList.add('mg-extract')
+  return walk(document.querySelector('.mg-extract'))
+}
 function applyIds(o) {
   for (const e of document.querySelectorAll('[data-mskel]')) { const v = o.map[e.getAttribute('data-mskel')]; if (v) e.setAttribute(o.attr, v); if (!o.keep) e.removeAttribute('data-mskel') }
   return true
@@ -91,8 +104,10 @@ function idsInfo(o) {
     const i = e.getAttribute(o.attr); sel[i] = '[' + o.attr + '="' + i + '"]'; label[i] = name(e); leaf[i] = ![...e.children].some((c) => c.tagName !== 'MOKT-PART')
     const p = e.parentElement && e.parentElement.closest('[' + o.attr + ']'); if (p && box.contains(p)) parent[i] = p.getAttribute(o.attr)
   }
-  const added = [...box.querySelectorAll('*')].filter((e) => !e.hasAttribute(o.attr) && !/^(SCRIPT|STYLE|TEMPLATE|MOKT-BAR|MOKT-PART)$/.test(e.tagName)
-    && (e.parentElement === box || e.parentElement.hasAttribute(o.attr)))
+  const wraps = new Set([box])
+  for (let e = all[0] && all[0].parentElement; e && e !== box && box.contains(e); e = e.parentElement) if (e.style.display === 'contents' && all.every((x) => e.contains(x))) wraps.add(e)
+  const added = [...box.querySelectorAll('*')].filter((e) => !e.hasAttribute(o.attr) && !wraps.has(e) && !/^(SCRIPT|STYLE|TEMPLATE|MOKT-BAR|MOKT-PART)$/.test(e.tagName)
+    && (wraps.has(e.parentElement) || e.parentElement.hasAttribute(o.attr)))
     .map((e) => { const p = e.previousElementSibling, q = e.parentElement.getAttribute(o.attr); return { text: name(e), after: p && p.getAttribute(o.attr), in: q } })
   return { sel, label, leaf, parent, added }
 }
@@ -101,7 +116,7 @@ function cleanHtml(html, base) {
   const abs = (u) => { try { return new URL(u, base).href } catch (_e) { return u } }
   let n = 0
   const marked = /\sdata-msid="/.test(html)
-  let out = html
+  let out = safeHtml(html)
     .replace(/<script\b[\s\S]*?<\/script>/gi, '')
     .replace(/<(iframe|object|embed)\b[\s\S]*?(<\/\1>|\/?>)/gi, '')
     .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
@@ -140,13 +155,19 @@ function unionCss(base, more) {
   return add.length ? base + '\n\n/* only in other states */\n' + add.join('\n') : base
 }
 const FORCE = { hover: /:hover\b/g, focus: /:focus(-visible|-within)?\b/g, active: /:active\b/g }
+function splitTop(head) {
+  const out = ['']; let depth = 0
+  for (const c of head) { if (c === '(' || c === '[') depth++; else if (c === ')' || c === ']') depth--; if (c === ',' && !depth) out.push(''); else out[out.length - 1] += c }
+  return out.map((s) => s.trim())
+}
 function forceCss(css, kinds) {
   if (!kinds.length) return ''
   const out = []
   for (const r of rules(css)) {
     if (/^@(media|supports|container|layer)\b/.test(r.head)) { const inner = forceCss(r.body, kinds); if (inner) out.push(r.head + ' {\n' + inner + '\n}') ; continue }
     if (r.head.startsWith('@')) continue
-    const sels = r.head.split(',').map((s) => s.trim()).filter((s) => kinds.some((k) => FORCE[k].test(s) && !(FORCE[k].lastIndex = 0)))
+    if (r.body.includes('{') && !kinds.some((k) => r.head.search(FORCE[k]) >= 0)) { const inner = forceCss(r.body.replace(/^[^{}]*;/, '').replace(/\}[^{}]*;/g, '}'), kinds); if (inner) out.push(r.head + ' {\n' + inner + '\n}'); continue }
+    const sels = splitTop(r.head).filter((s) => kinds.some((k) => FORCE[k].test(s) && !(FORCE[k].lastIndex = 0)))
     if (!sels.length) continue
     out.push(sels.map((s) => kinds.reduce((x, k) => x.replace(FORCE[k], '.mokt-' + k), s)).join(', ') + ' {' + r.body + '}')
   }
@@ -155,13 +176,17 @@ function forceCss(css, kinds) {
 
 function barScript(states, note, bar = true) {
   return '<script>\n(() => {\n'
-    + '  const S = ' + JSON.stringify(states) + ', NOTE = ' + JSON.stringify(note) + '\n'
-    + '  const box = document.querySelector(".mg-extract"), base = box.innerHTML\n'
+    + '  const S = ' + inScript(states) + ', NOTE = ' + inScript(note) + '\n'
+    + '  const box = document.querySelector(".mg-extract"), nodes = new Map([[S[0].name, [...box.childNodes]]])\n'
+    + '  let now = S[0].name\n'
     + '  const slug = (s) => s.toLowerCase().replace(/\\W+/g, "-")\n'
     + '  function set(name) {\n'
     + '    const st = S.find((x) => slug(x.name) === slug(name)) || S[0]\n'
     + '    const tpl = st.template && document.querySelector(\'template[data-mokt-state="\' + st.name + \'"]\')\n'
-    + '    box.innerHTML = tpl ? tpl.innerHTML : base\n'
+    + '    const key = tpl ? st.name : S[0].name\n'
+    + '    if (!nodes.has(key)) nodes.set(key, [...document.adoptNode(tpl.content).childNodes])\n'
+    + '    if (key !== now) { box.replaceChildren(...nodes.get(key)); now = key }\n'
+    + '    for (const e of box.querySelectorAll(".mokt-hover,.mokt-focus,.mokt-active")) e.classList.remove("mokt-hover", "mokt-focus", "mokt-active")\n'
     + '    if (st.force) for (const e of box.querySelectorAll(st.select)) e.classList.add("mokt-" + st.force)\n'
     + '    if (window.__moktFill) window.__moktFill(box)\n'
     + (bar ? '    for (const b of chips) b.toggleAttribute("data-on", b.textContent === st.name)\n' : '')
@@ -182,33 +207,39 @@ function barScript(states, note, bar = true) {
     + '})()\n</script>\n'
 }
 
+const spriteSvg = (list) => (list.length ? '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">\n' + list.join('\n') + '\n</svg>\n' : '')
+const spriteOf = (r) => spriteSvg(Object.values(r.sprite || {}).map((x) => cleanHtml(x, r.url).html))
 async function build(r, opt = {}) {
+  r = safeBlock({ ...r })
   const when = opt.date || new Date()
   const id = crypto.randomBytes(4).toString('hex')
   const snap = (opt.states || []).filter((s) => s.html)
   const forced = (opt.states || []).filter((s) => s.force)
   const parts = [r.html, ...snap.map((s) => s.html)].map((h) => cleanHtml(h, r.url))
-  let htmls = parts.map((p) => p.html)
+  let htmls = parts.map((p) => p.html.replace(/ data-mokt-id="/, ' data-mokt-snippet="' + id + '"$&'))
   const elements = parts[0].elements
   const EMBED = { img: ['src'], input: ['src'], video: ['poster'], use: ['href', 'xlink:href'], image: ['href', 'xlink:href'] }
   const eachRes = (html, fn) => html.replace(/<(img|input|video|use|image)\b[^>]*>/gi, (tag, name) => tag.replace(
     /(\s)(src|poster|href|xlink:href)(\s*=\s*)("|')(https?:[^"']+)\4/gi,
     (m, sp, attr, eq, q, u) => (EMBED[name.toLowerCase()].includes(attr.toLowerCase()) ? fn(m, sp, attr, eq, q, u) : m)))
   const htmlUrls = []
+  const inStyles = (h, fn) => h.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (m, a, css, z) => a + fn(css) + z)
+  for (const h of htmls) inStyles(h, (css) => { htmlUrls.push(...cssUrls(css)); return css })
   for (const h of htmls) eachRes(h, (m, sp, attr, eq, q, u) => { htmlUrls.push(u); return m })
-  const allCss = unionCss(r.css, snap.map((s) => s.css || ''))
+  const allCss = safeCss(unionCss(r.css, snap.map((s) => s.css || '')))
   const faces = [], keep = []
-  for (const x of rules(allCss)) (x.head === '@font-face' ? faces : keep).push(x.text)
+  for (const x of rules(allCss)) { if (x.head !== '@font-face') keep.push(x.text); else { const f = oneFile(x.text); if (!faces.includes(f)) faces.push(f) } }
   let css = keep.join('\n')
   const kinds = [...new Set(forced.map((s) => s.force))]
   const forcedCss = forceCss(css, kinds)
-  const bar = opt.switcher !== false && !(opt.credit === false && !(opt.states || []).length)
+  const bar = opt.switcher !== false && !!(opt.states || []).length
   if (forcedCss) css += '\n\n/* states without the mouse: .mokt-hover, .mokt-focus, .mokt-active' + (bar ? ' (switcher at the top right)' : '') + ' */\n' + forcedCss
   const urls = [...new Set([...cssUrls(css), ...cssUrls(faces.join('\n')), ...htmlUrls.map((u) => u.split('#')[0])])]
   const res = await fetchAll(urls, opt.fetcher || defaultFetch)
   const key = new Map(); let k = 0
   const varOf = (u) => { if (!key.has(u)) key.set(u, '--mokt-r' + (++k)); return key.get(u) }
   css = css.replace(/url\(\s*(['"]?)(https?:[^'")]+)\1\s*\)/g, (m, q, u) => (res.got.has(u) ? 'var(' + varOf(u) + ')' : m))
+  htmls = htmls.map((h) => inStyles(h, (x) => x.replace(/url\(\s*(['"]?)(https?:[^'")]+)\1\s*\)/g, (m, q, u) => (res.got.has(u) ? 'var(' + varOf(u) + ')' : m))))
   const fontCss = faces.join('\n').replace(/url\(\s*(['"]?)(https?:[^'")]+)\1\s*\)/g, (m, q, u) => (res.got.has(u) ? 'url("' + res.got.get(u) + '")' : m))
   const imgKey = new Map(); let j = 0
   const symbols = new Map()
@@ -253,39 +284,43 @@ async function build(r, opt = {}) {
   if (fontCss) resources.push(fontCss)
   const imgs = [...imgKey].map(([u, v]) => [v, res.got.get(u)])
   const syms = [...symbols.values()].filter(Boolean)
-    .map((x) => x.text.replace(/(<symbol\b[^>]*\bid=)("|')[^"']*\2/, '$1$2' + x.id + '$2'))
+    .map((x) => safeHtml(x.text).replace(/(<symbol\b[^>]*\bid=)("|')[^"']*\2/, '$1$2' + x.id + '$2'))
+    .concat(Object.values(Object.assign({}, ...snap.map((s) => s.sprite), r.sprite)).map((x) => cleanHtml(x, r.url).html))
   const barStates = [{ name: 'Default' }, ...snap.map((s) => ({ name: s.name, template: true })), ...forced.map((s) => ({ name: s.name, force: s.force, select: s.select }))]
-  const doc = '<!doctype html>\n' + passport + '\n<html' + (r.htmlAttrs ? ' ' + r.htmlAttrs : '') + ' data-mokt-snippet="' + id + '">\n<meta charset="utf-8">\n'
+  const doc = '<!doctype html>\n' + passport + '\n<html' + (r.htmlAttrs ? ' ' + r.htmlAttrs : '') + '>\n<meta charset="utf-8">\n'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>' + esc(opt.name || 'snippet') + '</title>\n'
     + '<!-- ── Design: styles of the block ── -->\n<style>\n' + css + '\n</style>\n'
     + '<!-- ── Component ── -->\n<body' + (r.bodyAttrs ? ' ' + r.bodyAttrs : '') + '>\n<div class="mg-extract">' + htmls[0] + '</div>\n'
     + (snap.length ? '<!-- ── States: the same block in other states ── -->\n' + snap.map((s, i) => '<template data-mokt-state="' + esc(s.name) + '">' + htmls[i + 1] + '</template>\n').join('') : '')
     + '<!-- ── Resources: embedded fonts and images (no network)' + (bar ? ', state switcher' : '') + ' ── -->\n'
     + (resources.length ? '<style>\n' + resources.join('\n') + '\n</style>\n' : '')
-    + (syms.length ? '<svg xmlns="http://www.w3.org/2000/svg" style="display:none">\n' + syms.join('\n') + '\n</svg>\n' : '')
-    + (imgs.length ? '<script>\n(() => { const R = ' + JSON.stringify(Object.fromEntries(imgs)) + '\n'
-      + 'window.__moktFill = (root) => { for (const a of ["src", "poster", "href", "xhref"]) for (const e of root.querySelectorAll("[data-mokt-res-" + a + "]")) {\n'
+    + spriteSvg(syms)
+    + (imgs.length ? '<script>\n(() => { const R = ' + inScript(Object.fromEntries(imgs)) + '\n'
+      + 'window.__moktFill = (root) => { for (const e of root.querySelectorAll("*")) if (e.shadowRoot) window.__moktFill(e.shadowRoot)\n'
+      + ' for (const a of ["src", "poster", "href", "xhref"]) for (const e of root.querySelectorAll("[data-mokt-res-" + a + "]")) {\n'
       + '  const [k, f] = e.getAttribute("data-mokt-res-" + a).split("#"); const v = R[k] + (f ? "#" + f : "")\n'
       + '  if (a === "xhref") e.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", v); else e.setAttribute(a, v) } }\n'
       + 'window.__moktFill(document) })()\n</script>\n' : '')
     + (bar || withStates ? barScript(barStates, note, bar) : '')
   const dir = path.dirname(opt.file)
   fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(opt.file, doc)
+  const clean = doc.replace(/ data-mokt-id="\d+"/g, '')
+  fs.writeFileSync(opt.file, clean)
   const home = path.join(opt.home || os.homedir(), '.mokt', 'snippets', id)
   fs.mkdirSync(home, { recursive: true })
   fs.writeFileSync(path.join(home, 'original.html'), doc)
-  fs.writeFileSync(path.join(home, 'meta.json'), JSON.stringify({ id, url: r.url, select: opt.select, name: opt.name, date: when.toISOString(), file: opt.file, viewport: opt.viewport, elements, states: stateNames, stateDefs: opt.stateDefs || [] }, null, 1))
-  return { id, file: opt.file, original: path.join(home, 'original.html'), elements, states: withStates ? stateNames : undefined, embedded: res.got.size, notEmbedded: res.skipped.length ? res.skipped.slice(0, 5) : undefined, resourceBytes: res.bytes, bytes: Buffer.byteLength(doc) }
+  fs.writeFileSync(path.join(home, 'meta.json'), JSON.stringify({ id, url: r.url, select: opt.select, name: opt.name, date: when.toISOString(), file: opt.file, viewport: opt.viewport, elements, states: stateNames, stateDefs: opt.stateDefs || [], block: opt.block || undefined }, null, 1))
+  return { id, file: opt.file, original: path.join(home, 'original.html'), elements, states: withStates ? stateNames : undefined, embedded: res.got.size, notEmbedded: res.skipped.length ? res.skipped.slice(0, 5) : undefined, resourceBytes: res.bytes, bytes: Buffer.byteLength(clean), design: clean.slice(0, clean.indexOf('<!-- ── Resources')).split('\n').length - 1 }
 }
 
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])) }
 
 const FONTS_MAX = 3e6
+const one = (f) => cssUrls(f).find((u) => !/\.(eot|svg)([?#]|$)/i.test(u))
+const oneFile = (f) => { const u = one(f); return u && !/url\(\s*["']?data:/i.test(f) ? f.replace(/(\bsrc\s*:\s*)([^;}]+)/, (m, a, v) => a + (v.match(/(?:url|local)\((?:"[^"]*"|'[^']*'|[^)"']*)\)(?:\s*(?:format|tech)\([^)]*\))*/g) || [v]).filter((x) => /^local/.test(x) || x.includes(u)).join(', ')) : f }
 async function embedFonts(css, fetcher) {
   const faces = [], keep = []
   for (const x of rules(css)) (x.head === '@font-face' ? faces : keep).push(x.text)
-  const one = (f) => cssUrls(f).find((u) => !/\.(eot|svg)([?#]|$)/i.test(u))
   const urls = [...new Set(faces.map(one).filter(Boolean))]
   if (!urls.length) return null
   const got = new Map(); let total = 0
@@ -294,4 +329,4 @@ async function embedFonts(css, fetcher) {
   if (!got.size) return { css, fonts: '', embedded: 0, linked: urls.length }
   return { css: keep.join('\n'), fonts: faces.map((f) => { const u = one(f); return got.has(u) ? f.split(u).join(got.get(u)) : f }).join('\n'), embedded: got.size, linked: urls.length - got.size, bytes: total }
 }
-module.exports = { embedFonts, build, cleanHtml, bestSrc, mimeOf, markIds, unmarkIds, rules, unionCss, forceCss, skeleton, align, applyIds, idsInfo }
+module.exports = { embedFonts, spriteOf, build, cleanHtml, bestSrc, mimeOf, markIds, unmarkIds, rules, unionCss, forceCss, skeleton, tree, align, applyIds, idsInfo }

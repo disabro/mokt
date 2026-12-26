@@ -148,6 +148,8 @@ function pageMotion(o) {
   const sum = 'motion: ' + R.length + ' running' + (R.length !== running.length ? ' (' + running.length + ' animations)' : '') + ', ' + D.length + ' declared' + (D.length !== declared.length ? ' (on ' + declared.length + ' elements)' : '')
     + (S.length ? ', ' + S.length + ' gsap tweens' : '') + (reduced ? ' · prefers-reduced-motion rules: ' + reduced : ' · no prefers-reduced-motion rules') + (unreadable ? ' · ' + unreadable + ' sheets unreadable (@keyframes from them missing)' : '')
   lines.push(sum)
+  const unseen = [all.length > 8000 && 'transitions of ' + (all.length - 8000) + ' elements out of ' + all.length, anims.length > 600 && (anims.length - 600) + ' running animations'].filter(Boolean)
+  if (unseen.length) lines.push('  not checked: ' + unseen.join(', ') + ' — narrow select')
   let more = 0
   for (const [kind, list, title] of [
     ['running', R, 'running now (duration easing [delay] [repeats] · target · keyframes):'],
@@ -161,7 +163,7 @@ function pageMotion(o) {
     } else {
       lines.push(title)
       for (const g of list.slice(0, MAX)) lines.push('  ' + format(g))
-      if (list.length > MAX) lines.push('  … ' + (list.length - MAX) + ' more')
+      if (list.length > MAX) lines.push('  … ' + (list.length - MAX) + ' more — outline with full:true' + (o.within ? ' and this select' : '') + ' lists all')
     }
   }
   if (more) lines.push('  … ' + more + ' more — full:true for all')
