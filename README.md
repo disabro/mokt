@@ -20,6 +20,7 @@ with its styles, fonts, hovers and open states, and brings it into your project.
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-source--available-555" alt="Source-available license"></a>
 <a href="https://mokt.dev"><img src="https://img.shields.io/badge/site-mokt.dev-555" alt="mokt.dev"></a>
 <a href="https://mokt.dev/benchmark/"><img src="https://img.shields.io/badge/benchmark-ten_models-555" alt="Benchmark on ten models"></a>
+<a href="https://glama.ai/mcp/servers/disabro/mokt"><img src="https://glama.ai/mcp/servers/disabro/mokt/badges/score.svg" alt="Mokt MCP server on Glama"></a>
 </p>
 
 <p align="center">
