@@ -1,112 +1,149 @@
-# Mokt
+<!-- Two images, not <picture>: GitHub hides the one that does not match its own theme (#gh-…-mode-only). Keep them out of a link. -->
+<p align="center">
+<img src="docs/images/banner-light.svg#gh-light-mode-only" width="830" alt="Mokt. See it. Mokt it. A card is picked on any site and lands in your project.">
+<img src="docs/images/banner-dark.svg#gh-dark-mode-only" width="830" alt="Mokt. See it. Mokt it. A card is picked on any site and lands in your project.">
+</p>
 
-**See it. Mokt it.** Like a card, a menu or a button on some site? Point at it. Your AI agent takes just that piece,
+<p align="center">
+Like a card, a menu or a button on some site? Point at it. Your AI agent takes just that piece,<br>
 with its styles, fonts, hovers and open states, and brings it into your project.
+</p>
 
-## Point at it, don't describe it
+<p align="center">
+<a href="#quick-start"><img src="https://img.shields.io/badge/Quick_start-Claude_Code-c4603a?style=for-the-badge&labelColor=c4603a" alt="Quick start for Claude Code"></a>
+<a href="https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh"><img src="https://img.shields.io/badge/Add_to-Chrome-262624?style=for-the-badge&labelColor=262624" alt="Add to Chrome"></a>
+<a href="#mcp-server"><img src="https://img.shields.io/badge/Any_agent-MCP-262624?style=for-the-badge&labelColor=262624" alt="Use with any agent over MCP"></a>
+</p>
 
-When you describe an element in words, the agent has to find it first. Point at it instead:
+<p align="center">
+<a href="https://www.npmjs.com/package/mokt-mcp"><img src="https://img.shields.io/npm/v/mokt-mcp?color=c4603a&label=npm" alt="npm version"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-source--available-555" alt="Source-available license"></a>
+<a href="https://mokt.dev"><img src="https://img.shields.io/badge/site-mokt.dev-555" alt="mokt.dev"></a>
+<a href="https://mokt.dev/benchmark/"><img src="https://img.shields.io/badge/benchmark-ten_models-555" alt="Benchmark on ten models"></a>
+</p>
 
-1. In the [Mokt extension for Chrome](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh), click **Share with AI**.
-2. Hover the element. If only a part of it is highlighted, press ↑ to take the block around it, then click.
-3. Paste into your agent and add what you want: "take this card into my project", "make mine look like this".
+<p align="center">
+<img src="docs/images/demo.gif" width="830" alt="On the left a pricing page, on the right a local copy: the agent reads the page with Mokt, rebuilds it section by section and compares it with the original.">
+<br><sub>Replay of a real run, shortened: Claude Sonnet 5.5 rebuilds a demo page with 9 Mokt calls.</sub>
+</p>
 
-The agent gets the page address and the exact element, so it goes straight there. You need both the extension and the
-Mokt plugin or MCP server.
+## Quick start
 
-## Why Mokt
+1. **Install the plugin** for Claude Code:
 
-Designing for a website? Work on it right in the browser: take a component, improve it, compare, put it back.
+   ```bash
+   claude plugin marketplace add disabro/mokt
+   claude plugin install mokt@mokt
+   ```
+
+2. **Restart Claude Code** and say "Set up Mokt". Claude checks what is installed and shows a first capture.
+3. **Add [Mokt for Chrome](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh)** to point at elements with the mouse.
+4. **Point at something.** Click **Share with AI**, pick the element, paste into your agent:
+   > Take this card into my project.
+
+Requires Node.js 22+ and Google Chrome; macOS, Windows and Linux. Codex, Gemini, Antigravity and other agents: [plugins/mokt](plugins/mokt).
+
+## What you get
+
+- **Just that piece.** One block or a whole page with its real styles, fonts and images. Menus and tabs keep working.
+- **A check, not a promise.** Your agent says it's done; Mokt shows what still differs, numbered on a screenshot.
+- **Your own components first.** Mokt finds the closest one in your code, so the agent reuses it.
+- **Hidden states.** Hovers, dropdowns, modals and motion timings, without hunting for them.
+- **Edits without rebuilds.** Polish a block as one HTML file, then the agent brings the changes back in one go.
+- **Local.** Captures stay on your computer. No analytics, no telemetry.
 
 ## Tested on ten models
 
 Each model saved the same pricing card from GitHub as an HTML file with and without Mokt, three runs each.
 A copy is exact when a script finds no difference from the live page in 10 checks.
 
-| Model | Time without Mokt | Time with Mokt | Exact copies without | Exact copies with |
-|---|---|---|---|---|
-| Haiku 5.5 | 6 min 02 s | 38 s | 0 of 3 | 3 of 3 |
-| Sonnet 5.5 | 1 min 14 s | 2 min 19 s | 0 of 3 | 1 of 3 |
-| Sonnet 5.6 | 3 min 44 s | 54 s | 2 of 3 | 3 of 3 |
-| Opus 5.5 | 3 min 02 s | 36 s | 0 of 3 | 3 of 3 |
-| Opus 5.6 | 3 min 40 s | 1 min 01 s | 3 of 3 | 3 of 3 |
-| Fable 5.2 | 5 min 25 s | 33 s | 3 of 3 | 3 of 3 |
-| GPT-6 Luna | 29 s | 28 s | 0 of 3 | 0 of 3 |
-| GPT-6.1 Terra | 43 s | 28 s | 0 of 3 | 3 of 3 |
-| GPT-6.2 Sol | 37 s | 2 min 02 s | 0 of 3 | 3 of 3 |
-| GPT-6.3 Astra | 1 min 54 s | 1 min 26 s | 0 of 3 | 1 of 3 |
+| Model | Time without | Time with Mokt | Exact without | Exact with Mokt |
+| :-- | --: | --: | --: | --: |
+| Haiku 5.5 | 6 min 02 s | **38 s** | 0 of 3 | **3 of 3** |
+| Sonnet 5.5 | **1 min 14 s** | 2 min 19 s | 0 of 3 | **1 of 3** |
+| Sonnet 5.6 | 3 min 44 s | **54 s** | 2 of 3 | **3 of 3** |
+| Opus 5.5 | 3 min 02 s | **36 s** | 0 of 3 | **3 of 3** |
+| Opus 5.6 | 3 min 40 s | **1 min 01 s** | 3 of 3 | 3 of 3 |
+| Fable 5.2 | 5 min 25 s | **33 s** | 3 of 3 | 3 of 3 |
+| GPT-6 Luna | 29 s | **28 s** | 0 of 3 | 0 of 3 |
+| GPT-6.1 Terra | 43 s | **28 s** | 0 of 3 | **3 of 3** |
+| GPT-6.2 Sol | **37 s** | 2 min 02 s | 0 of 3 | **3 of 3** |
+| GPT-6.3 Astra | 1 min 54 s | **1 min 26 s** | 0 of 3 | **1 of 3** |
 
-Mokt did not always help: Sonnet 5.5 was slower with it and exact in 1 of 3 runs, and GPT-6 Luna in 0 of 3.
+Mokt did not always help: Sonnet 5.5 and GPT-6.2 Sol were slower with it, and GPT-6 Luna was exact in 0 of 3.
+Mokt 1.1.3, December 2026, median time. [Full results](https://mokt.dev/benchmark/), with cost and tokens.
+
+<details>
+<summary>How the runs were counted</summary>
+
 GPT-6.2 Sol declined to make an exact copy in two runs without Mokt. With Mokt connected, Sol and Astra did not call it in two of their three runs each. Those runs are counted too.
-Mokt 1.1.3, December 2026, median time.
-[Full results](https://mokt.dev/benchmark/), with cost and tokens.
+</details>
 
-## What else it does
+## Why Mokt
 
-**Your AI says it's done. Mokt shows what's still wrong.** The discrepancy map compares your build with the
-original or the live site and names what still differs — up to five places, numbered on a screenshot, in plain words:
-"the Buy button is missing", "the title font is 22 px, should be 28 px". Mark a difference as intended and the agent
-leaves it alone next time. No list of selectors needed: Mokt works out which element is which. Moved a block from
-your stand into your project's code? Ask "check the move": Mokt lists the places to look, each with a number, and
-puts the stand and your component side by side.
-
-**Your project already has this component. Why is your agent building it again?** Point at an element and Mokt
-finds the closest component in your code — the file, what matches, what differs, the colour tokens and variants
-it already has — so the agent reuses it instead of writing a near-copy. In our test on three open-source design
-systems the right component was in the top three for 26 of 26 elements.
-
-**Make twenty design changes. Rebuild your app once.** Take a block out as one HTML file, polish it with your agent
-without waiting for rebuilds, then your agent brings every change back into the project in one go.
-
-And everything around it:
-
-- a block or a whole page with its real styles, fonts and images; menus and tabs can keep working in the saved page;
-- your page compared with the original or with a picture of the design, in one request;
-- PNGs of a page, a block or a modal apart from its background, at the width you need;
-- a map of how a page is built and what appears on hover, cheap enough for the agent to read first;
-- a warning when the page you are about to copy is already your own project.
-
-Mokt runs on your computer, with no servers of its own: captures stay with you.
-
-## What do you need?
-
-| You want to | Get |
-|---|---|
-| Give your AI agent (Claude Code, Cowork, Codex, Gemini, Antigravity) a designer's eye | [Mokt for Claude](plugins/mokt) |
-| Point at an element for your agent, capture sites by hand, or let the agent work in your own Chrome | [Mokt for Chrome](https://chromewebstore.google.com/detail/gdhdbaakknflhmckgbmiibojmapndmgh) |
-| Move layouts between Figma and the web | Mokt for Figma — coming soon |
-
-## Mokt for Claude — quick start
-
-The first command connects this GitHub repository, the second installs the plugin from it:
-
-```bash
-claude plugin marketplace add disabro/mokt
-claude plugin install mokt@mokt
-```
-
-No `claude` command, for example only the Claude desktop app? Install Claude Code first with the official installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS and Linux, `irm https://claude.ai/install.ps1 | iex` in Windows PowerShell. The plugin then shows up in the desktop app too.
-
-Restart Claude Code and say "Set up Mokt" — Claude checks what is installed, helps with the rest and shows a first capture.
-Requires Node.js 22+ and Google Chrome; macOS, Windows and Linux. Details, other agents and what runs on your
-computer — [plugins/mokt](plugins/mokt).
-
-Only the skill (for claude.ai or Claude Desktop): download `mokt-skill-<version>.zip` from
-[Releases](https://github.com/disabro/mokt/releases/latest) and upload it in Settings → Capabilities → Skills.
+Designing for a website? Work on it right in the browser: take a component, improve it, compare, put it back.
 
 ## MCP server
 
-Under the plugin is an MCP (Model Context Protocol) server: `mokt-mcp` on npm, `io.github.disabro/mokt` in the
-official MCP Registry. It runs locally over stdio, so any MCP client can use it, not only Claude:
+`mokt-mcp` on npm, `io.github.disabro/mokt` in the official MCP Registry. It runs locally over stdio, so any MCP client can use it:
 
 ```json
 { "mcpServers": { "mokt": { "command": "npx", "args": ["-y", "mokt-mcp"] } } }
 ```
 
-20 tools, in the order a design task uses them — get it: `extract`, `page`, `outline`; reuse yours: `similar`;
-check it: `compare` (the discrepancy map), `spec`, `shot`, `duo`; dig into states: `probe`, `hotspots`, `freeze`,
-`try`, `scan`, `run`; and the basics: `act`, `eval`, `open`, `tabs`, `close`, `restart`. The server code is
-[plugins/mokt/tools/mokt-mcp.js](plugins/mokt/tools/mokt-mcp.js).
+<details>
+<summary><strong>All 20 tools</strong></summary>
+
+| For | Tools |
+| :-- | :-- |
+| Get it | `extract`, `page`, `outline` |
+| Reuse yours | `similar` |
+| Check it | `compare`, `spec`, `shot`, `duo` |
+| Dig into states | `probe`, `hotspots`, `freeze`, `try`, `scan`, `run` |
+| Basics | `act`, `eval`, `open`, `tabs`, `close`, `restart` |
+
+The server code is [plugins/mokt/tools/mokt-mcp.js](plugins/mokt/tools/mokt-mcp.js).
+</details>
+
+## FAQ
+
+<details>
+<summary><strong>I only have the Claude desktop app. Can I use it?</strong></summary>
+
+Yes. Install Claude Code first with the official installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS and Linux, `irm https://claude.ai/install.ps1 | iex` in Windows PowerShell. The plugin then shows up in the desktop app too.
+
+Only the skill, for claude.ai or Claude Desktop: download `mokt-skill-<version>.zip` from [Releases](https://github.com/disabro/mokt/releases/latest) and upload it in Settings → Capabilities → Skills.
+</details>
+
+<details>
+<summary><strong>Do I need both the extension and the plugin?</strong></summary>
+
+The plugin or MCP server is enough for your agent to open pages by address. The extension lets you point at an element, capture sites by hand, or let the agent work in your own Chrome.
+</details>
+
+<details>
+<summary><strong>How well does it find my own components?</strong></summary>
+
+In our test on three open-source design systems the right component was in the top three for 26 of 26 elements.
+</details>
+
+<details>
+<summary><strong>Does anything leave my computer?</strong></summary>
+
+Mokt sends nothing to anyone's servers: no analytics, no telemetry. [PRIVACY.md](PRIVACY.md)
+</details>
+
+<details>
+<summary><strong>Is it free?</strong></summary>
+
+Free for you and your team, including commercial and client work. The code is public, but it is not open source: building Mokt into a product or service for others, or redistributing it, needs a commercial licence. Write to denism@kakao.com. [LICENSE](LICENSE)
+</details>
+
+<details>
+<summary><strong>Is there a Figma plugin?</strong></summary>
+
+Mokt for Figma, to move layouts between Figma and the web, is coming soon.
+</details>
 
 ## Responsible use
 
@@ -117,10 +154,8 @@ When you work with someone else's site, you are responsible for what you take fr
 design may belong to someone. Check the site's terms and get permission where you need it. Don't use Mokt to
 get around sign-ins, paywalls or other access restrictions.
 
-## Privacy and license
+---
 
-Mokt sends nothing to anyone's servers: no analytics, no telemetry — [PRIVACY.md](PRIVACY.md).
-Mokt is source-available: the code is public, but it is not open source. Free for you and your team, including commercial and client work. Building Mokt into a product or
-service for others, or redistributing it, needs a commercial licence — write to
-denism@kakao.com. Details — [LICENSE](LICENSE).
-Questions and bugs — [Issues](https://github.com/disabro/mokt/issues).
+<p align="center">
+<a href="https://mokt.dev">mokt.dev</a> · <a href="https://github.com/disabro/mokt/issues">Questions and bugs</a> · <a href="PRIVACY.md">Privacy</a> · <a href="LICENSE">License</a>
+</p>
