@@ -34,7 +34,9 @@ Code is read once at startup — separately by each of the three parts:
   restores it afterwards; with `"zoom":"keep"` you get an error. Close DevTools.
 - **`the tab's debugger is busy`** — DevTools are open for this tab: close them.
 - **The "Mokt is debugging this browser" bar** — this is expected during a capture and a freeze.
-- **`blocked` in the response, a "You are being rate limited" / "Just a moment" page** — Cloudflare. Stop,
+- **`blocked` in the response, a "Just a moment" page or a captcha** — the site checks for a robot. Stop and tell the
+  person; do not retry, solve it or switch browsers on your own ([sites.md](sites.md#traps)).
+- **`blocked` in the response, a "You are being rate limited" page** — too many loads in a row. Stop,
   wait 10–15 minutes, then continue with 30 s pauses ([recipes.md](recipes.md#5-many-pages-of-the-same-kind)).
   The ban is on the person's IP: their browser is blocked too.
 - **The original state was captured, not the state after the click** — the click hit nothing (the site was still rendering) or the

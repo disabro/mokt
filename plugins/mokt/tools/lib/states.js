@@ -14,7 +14,7 @@ function pageStateTargets(o) {
 }
 
 function pageStateMark() {
-  const at = (e) => { let s = ''; for (const a of e.attributes) if (!/^data-(mg|mokt|base-ui-inert)/.test(a.name)) s += a.name + '=' + JSON.stringify(a.value) + ' '; return s }
+  const at = (e) => { const own = /^(passwords|tokens)$/.test(moktSecret(e)); let s = ''; for (const a of e.attributes) if (!/^data-(mg|mokt|base-ui-inert)/.test(a.name) && !(own && a.name === 'value')) s += a.name + '=' + JSON.stringify(a.value) + ' '; return s }
   const all = [...document.body.querySelectorAll('*')].filter((e) => !/^mg-probe/.test(e.id)), ids = new Map(), P = new Map([[document.body, 'body']]), nth = new Map()
   for (const e of all) if (e.id) ids.set(e.id, (ids.get(e.id) || 0) + 1)
   for (const e of all) {
@@ -29,7 +29,7 @@ function pageStateMark() {
 
 function pageStateDiff(o) {
   o = o || {}
-  const at = (e) => { let s = ''; for (const a of e.attributes) if (!/^data-(mg|mokt|base-ui-inert)/.test(a.name)) s += a.name + '=' + JSON.stringify(a.value) + ' '; return s }
+  const at = (e) => { const own = /^(passwords|tokens)$/.test(moktSecret(e)); let s = ''; for (const a of e.attributes) if (!/^data-(mg|mokt|base-ui-inert)/.test(a.name) && !(own && a.name === 'value')) s += a.name + '=' + JSON.stringify(a.value) + ' '; return s }
   const before = window.__mgState || new Map()
   const sel = (e) => {
     if (before.has(e)) return before.get(e).p
@@ -41,7 +41,7 @@ function pageStateDiff(o) {
     return ['body', ...p].join(' > ')
   }
   const clean = (e) => {
-    const c = e.cloneNode(true)
+    const c = e.cloneNode(true); moktCleanCopy(e, c)
     for (const x of c.querySelectorAll('script,noscript')) x.remove()
     for (const x of [c, ...c.querySelectorAll('*')]) for (const a of [...x.attributes]) if (/^data-(mg|mokt)/.test(a.name)) x.removeAttribute(a.name); else if (/^(href|src|poster|action)$/.test(a.name) && !/^(#|data:|blob:|javascript:|mailto:|tel:|$)/.test(a.value)) try { x.setAttribute(a.name, new URL(a.value, document.baseURI).href) } catch (_e) {  }
     return c.outerHTML
@@ -92,7 +92,8 @@ async function pageSource() {
   let adopted = ''
   try { adopted = [...document.adoptedStyleSheets].flatMap((s) => [...s.cssRules].map((r) => r.cssText)).join('\n') } catch (_e) {  }
   if (adopted) css.push({ from: 'adoptedStyleSheets', text: adopted })
-  const root = document.documentElement.cloneNode(true)
+  const root = document.documentElement.cloneNode(true); moktCleanCopy(document.documentElement, root)
+  for (const x of root.querySelectorAll('meta[name]')) if (/csrf|xsrf|token/i.test(x.name)) x.setAttribute('content', '')
   for (const x of root.querySelectorAll('script,noscript,link[rel~=stylesheet],style,link[rel=preload],link[rel=modulepreload],link[rel=prefetch],#mg-probe-css,#mg-probe-rest')) x.remove()
   for (const x of [root, ...root.querySelectorAll('*')]) for (const a of [...x.attributes]) {
     if (/^data-(mg|mokt)/.test(a.name) || /^on/.test(a.name)) x.removeAttribute(a.name)
@@ -120,4 +121,5 @@ function canvasRules(css) {
   return css.replace(/[^{};]*\{/g, (sel) => (/^\s*@/.test(sel) ? sel : sel.replace(/(^|[\s>+~,(}])canvas(?![\w-])/gi, '$1:is(canvas, img:where([data-was="canvas"]))')))
 }
 
-module.exports = { canvasRules, pageStateTargets, pageStateMark, pageStateDiff, pageStateQuiet, pageStateDone, pageSource }
+const { withSecret } = require('./secret.js')
+module.exports = { canvasRules, pageStateTargets, pageStateMark: withSecret(pageStateMark), pageStateDiff: withSecret(pageStateDiff), pageStateQuiet, pageStateDone, pageSource: withSecret(pageSource) }

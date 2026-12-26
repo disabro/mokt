@@ -72,8 +72,9 @@ changes size. So open and freeze **in one command**, as steps:
   stand through a local server, not `file://` (fonts do not load from `file://`).
 - Right after navigating to a section — `{"idle": 800}` and `expect`: carousels and feeds scroll by themselves.
 - Many shots of one site — pause 20–30 s between pages, otherwise HTTP 429.
-- A Cloudflare challenge ("Just a moment") in Mokt's own Chrome — work through the bridge (the person's
-  Chrome).
+- The site checks for a robot ("Just a moment", a captcha) — stop and tell the person which page it is and what it
+  shows. Do not retry, solve the check or switch browsers on your own. If the person opens the page in their own Chrome
+  and asks you to work with it there, continue in that tab.
 - `guest: true` — the page without signing in, as a new visitor sees it.
 
 ## To Figma

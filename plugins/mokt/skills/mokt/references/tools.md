@@ -34,7 +34,7 @@ The flag takes precedence over the environment variable.
 
 Environment variables: `MOKT_MODE` is `auto` (default: if the port is taken, work with whatever is there;
 if it is free, start Mokt's own Chrome), `bridge` (start the bridge), or `attach` (start nothing);
-`MOKT_PORT` (8799), `MOKT_GUEST_PORT` (8796), `MOKT_OUT` (`~/Downloads/mokt`),
+`MOKT_PORT` (8799), `MOKT_GUEST_PORT` (8796; if busy, a free one), `MOKT_OUT` (`~/Downloads/mokt`),
 `MOKT_HEADLESS=1` (own Chrome without a window), `MOKT_PROFILE` (`~/.mokt/chrome-profile`).
 
 ## Workflow
@@ -109,6 +109,11 @@ Sources: `:hover` / `:focus` rules from CSS (what they show on hover, even what 
 shown as "×N". `@N` numbers are shared with `outline`: step `{"hover":"@6"}`. The latest map of a page is also saved to
 `~/Downloads/mokt/hotspots/<site>/<path>.txt`. Nothing is hovered or clicked unless you ask (`probe`, `page` with
 `probe: true`); a map with no walk does not mean nothing appears.
+
+`Tab skips it`: opens by click or hover, but the Tab key never reaches it; in a group — `Tab skips 1 of 2: @4`. Buttons and links with the same
+problem (`role="button"` without `tabindex`, `tabindex="-1"`) are under `controls Tab skips`. A fact, not a verdict. Not reported: something inside or
+around takes focus (a card with a regular link), tabs and menus walked with arrow keys, a second link to the same address, disabled
+controls, a web component Mokt cannot look into.
 
 Deeper: `probe`. `click: true` also opens expanders (dangerous ones, such as "Log out", "Delete", "Buy", "Send",
 are skipped), one click each. In your own tab (`open`, untouched by the person) Escape tries to close what opened —
@@ -205,8 +210,14 @@ layers above the page:
   the page reloads, and the number does not change: a repeated `outline`, `hotspots`, `probe` return the same `@N`; new
   elements get the next numbers. After a reload (`page` with `url`, `run` with `open`) use text or a selector;
   `selectors: true` prints selectors for buttons without unique text;
+- `not read @N`: a place whose contents cannot be read as text — `iframe … — a page inside, not read`, `canvas 600×300 — not read`,
+  `x-card 300×80 — closed shadow DOM, not read`; a picture without a description says `no alt @N`. Unknown does not mean empty: look with
+  `shot`, `select: "@N"`. `closed shadow DOM: not checked` means an older extension that cannot find it;
 - `select`: only that block; `exclude: "chrome"`: without header, nav, aside, footer; or a list of selectors;
-- `max`: line limit (400);
+- `max`: line limit (400). What did not fit is counted by kind: `… 173 more lines not shown (text 93, button 31, …) — max:178 shows
+  all, or narrow select`; a deep or long part says so in place: `… 8 more lines inside — select:"@72"`;
+- the last line `not shown: …` counts what is folded in the part you see and how to open it: identical siblings (`select` by `@N`), long
+  rows (`covered: true`), pictures under 48 px (`extract`), open shadow DOM (`extract` with `view: "text"`). Nothing folded — no line;
 - an open modal limits the tree to the dialog and skips hotspot and motion summaries: the first line stays the page
   (`page "…" url · window …`), the second is `modal "<name>" is open — showing only it · N controls behind ·
   background:true for all` (a small cookie banner or chat usually does not count); `background: true` — the whole
@@ -265,6 +276,9 @@ the host is empty in the stand and the loss check reports it.
 - `hideFixed`: hide fixed elements (header, chat button), except the one that contains the cut-out; `hide`: your own
   selectors;
 - `rects`: block frames in the response, in document CSS pixels and `inShot` (in the frame), with border radius;
+- `name` with or without the extension: `menu` and `menu.png` both give `menu.png` (always PNG); the same in other tools;
+- an open menu stays as it is while the cut-out is inside the window. `full` or a block beyond the edge stretches the window for the
+  frame: the page gets `resize`; an entrance that a menu replays is shown finished. A menu that closes on `resize` — shoot without `full`;
 - the response has `path`, `px` (image size), `clip` (the cut-out in CSS px), `window` — and the picture itself:
   no need to open the file. `look: false` — only the file (a series of PNGs you do not need to see). Over 8000 px
   per side or 3.4 MB — no picture in the response, only the file;
@@ -337,7 +351,7 @@ sharper. The page stays as it is: an opened menu is not closed.
 
 ### `eval`: a value from the page
 
-`{"js": "document.querySelectorAll('tr').length"}`. A promise is awaited; its rejection is an error. Up to 50 MB.
+`{"js": "document.querySelectorAll('tr').length"}`. A promise is awaited; its rejection is an error. Up to 50 MB. A top-level `return` works too.
 Do not change the page unless the human asks.
 
 The code runs in the page itself, like the DevTools console: `window`, `document`, `fetch`, `localStorage`,
@@ -360,6 +374,9 @@ header | box 264,215 772×49 · font 700 15px/normal Arial · color #ffffff · b
 ```
 
 `box` is x,y in document CSS px plus size; `font` is weight, size/line height, family; colors in hex;
+the family is the one that draws most of the letters, not the first name in `font-family` (that one may be missing from the
+page and the system, or lack these letters). `(not loaded yet)`: declared, file not downloaded; `(not certain)`: the letters
+cannot be told from the browser's fallback (happens with CJK); the whole list: `props: ["font-family"]`;
 `pad`, `margin`, `border`, `radius`, `layout` (flex/grid, gap, alignment), `shadow`, `opacity`, `text`;
 `n` is how many elements matched. The **visible** one is measured (the one with the most area in the window; in a feed
 the first card is often off screen): `n 24 (visible: 3rd)`. Same for `extract`, `shot`, `duo`. `props` adds more
@@ -379,7 +396,7 @@ The first line counts them: `1 difference in 4 checked — 1 style`. No score or
 (a heading turned from blue to red) is your call from the task. A missing block comes before a size, a size before a
 color; the
 short answer shows 20 lines, `… N more (full: true — all)`. `pixels: true` with `shot` adds a map where differing
-pixels are red; very long full-page shots are compared from the top, and the answer says how much. One block against its
+pixels are red, and `by at most 2 of 255` is the largest color difference (a gradient drawn with a difference of 2 looks the same); very long full-page shots are compared from the top, and the answer says how much. One block against its
 copy: `{"shot": {"select": ["on the site", "in the file"]}, "pixels": true}`, no `selectors` needed; `b` is shifted by a
 fraction of a pixel for the shot when the blocks start differently, and the answer says so.
 Values here go site → stand. A selector found on neither page is `unchecked` (`· 1 unchecked` in the first line), not a
@@ -404,15 +421,16 @@ a heading or button font — plus `pairs: …-pairs.png`, each place side by sid
 verdicts: look at the pair image, decide, fix, compare again. `unchecked` — no sure pair (two equal buttons): the pair image may not show them — take a `shot` of each side
 (`select` on that element) and look yourself. Tabs it opened by `url` are closed. One viewport per call.
 
-**`snippet: "<file>.mokt.html"`** — what changed in a returned snippet against the original (only on the computer that
-made it). With `tab` — the transfer check on the project page: per state `matches`, `N left`, `N conflict`. Recipe 15.
+**`snippet: "<file>.html"`** — what changed in a returned snippet against the original (only on the computer that
+made it; elements are matched by structure, so the file needs no service ids). With `tab` — the transfer check on the project page: per state `matches`, `N left`, `N conflict`. Recipe 15.
 
 ### `extract`: a block from the site into a stand, one to one
 
 `{"tab": 12, "select": ".signup-modal", "name": "signup", "viewport": {"width": 1920}}` → `extract-signup.html`
 (opens by itself) and `extract-signup.css`:
 
-- the block's HTML, with open shadow DOM (`<template shadowrootmode>`), without scripts, with absolute URLs;
+- the block's HTML, with open shadow DOM (`<template shadowrootmode>`), without scripts, with absolute URLs; a component's own
+  styles stay inside its `<template>`, not in the block's CSS;
 - only the block's CSS: rules whose selectors match the block and its descendants (including `:hover`, `::before`),
   inside their own `@media` / `@supports` / `@layer` / `@container`; `@keyframes` only for animations in use,
   `@font-face` only for fonts in use;
@@ -421,19 +439,35 @@ made it). With `tab` — the transfer check on the project page: per state `matc
   `<body>` classes (theme) go on the file's `<html>` and `<body>`;
 - the `.mg-extract` wrapper: the width of the parent's content (percentages and `calc(100% − …)` are computed as on the
   site), values inherited from ancestors (font, color, line height) and CSS variable values;
+- rules about neighbors (`.item + .item`, `:not(:last-child)`) work as on the site although the neighbors are not in the file: the
+  element carries `data-mokt-near="n…"` (the rule applies) or `data-mokt-far="n…"` (it does not), and the selector reads
+  `:is(.item + .item, :where([data-mokt-near~="n…"]))`. In the project use the original selector, without the marks;
+- the site's root font size goes on `:root` of the file, so `rem` values keep their size;
+- `theme`: the copy was taken in one system theme, and what the block takes from the page (variables, color, background) is a fixed
+  value that will not follow the system theme as on the site; the line names what. No line — nothing like that found in the site CSS
+  (a theme set only by a script through a class is not visible there);
+- closed shadow DOM is in the file too (as open) in Mokt's own Chrome; in the person's Chrome it is only named. When its content could not be read, the response says `closed: "NOT in the file: …"`;
+- of a font split by alphabet (`unicode-range`) only the parts the block's text uses, hidden text included, and Latin; text you add in
+  another alphabet falls back;
+- values of password and hidden fields and the site's comments are left out of the copy; the response says how many:
+  `removed: "1 password value, 2 comments"`; other field values written in the HTML stay.
+  `outline` and `act` show a password field as empty too, also after the site's "show password" button: empty there does not mean the text was not typed;
 - out of several matches, the visible block is taken;
 - a digit-reel counter (`number-flow` and the like) comes as the text a person sees (`$10`), not as every digit of its
   columns; styles added by other Chrome extensions (a custom cursor) are left out.
 
 **Reading what it says — `view: "text"`.** Visible text and full link addresses (on screen they are often cut: `ffmpe…`), no
-HTML, CSS or files, no scrolling. For "read this", "find", "summarize", "what do they say".
+HTML, CSS or files, no scrolling. For "read this", "find", "summarize", "what do they say". When something on screen could not be
+read as text (iframe, canvas, image without alt, closed shadow DOM), a line above the text says so with `@N` numbers for `shot`:
+`not read, 4 (contents unknown; …)`.
 
 **Reading the block without its weight — `view: "lean"`.** Returns the block's HTML and CSS like `inline: true`,
 but big inline SVG (`data-lean="V1"`), `data:` images (`data:image/png,…I1`) and long URLs (`…/hero.avif?…`, `srcset`
 as "4 variants 320w–2560w") come as short refs; `refs` lists them: size, viewBox, paint (`currentColor`, colors,
 gradient), shapes, KB, `×N` for repeats. Classes, CSS rules, ARIA and the page text stay as they are. It is an
 overview to read, not HTML to paste: the files on disk are full — to recolor or animate an icon, open the file and take
-`svg #N` (counts every `<svg>` in it). With `inline: true` or `snippet: true` — an error: pick one.
+`svg #N` (counts every `<svg>` in it). With `inline: true` — an error: pick one. With `snippet: true` — both: the
+file and this view in one reply (`view: "text"` too, in `text`).
 
 Lines that neighbors draw around the block are already in the file (`.mg-extract::after`, listed in `around`), and its fonts are
 embedded in the html (`fontsEmbedded`; the css keeps links).
@@ -445,13 +479,16 @@ the plain `.css` files share class names and variables and would repaint each ot
 To check the transfer, `compare` the site with the `extract` file: it should say "match". Stylesheets from other
 domains that cannot be read (CORS) are listed in `skippedSheets`.
 
-**`snippet: true`** — one self-contained file `<name>.mokt.html` instead of HTML + CSS: fonts and images inside (what
-could not be embedded is listed in `notEmbedded`), no site scripts, a state switcher; the original stays on this
-computer for `compare snippet`. `states: [{"name":"Open","steps":[…]}, {"name":"Hover","hover":".buy"}]` — `steps`
+**`snippet: true`** — one self-contained file instead of HTML + CSS (`<name>.html` in your `out` folder; `<name>.mokt.html` without `out`
+or when another `<name>.html` is already there): fonts and images inside (what
+could not be embedded is listed in `notEmbedded`), no site scripts, a switcher only when there are `states`; ready to use as is, nothing to clean out; the original stays on this
+computer for `compare snippet`. With `tab`, `compare` reloads the page: a block taken by `@N` is found again by its traits, or the error asks for
+`select` (CSS) of the block on that page; your `@N` stay on the same elements, and the ones that could not be matched for certain are named. `states: [{"name":"Open","steps":[…]}, {"name":"Hover","hover":".buy"}]` — `steps`
 states are `<template>` copies, `hover` / `focus` / `active` are forced in the file. `credit: false` — no Mokt line.
 `switcher: false` — no state bar on the page: for a file placed as a finished mockup (a canvas, a project); states still
-open by address (`#open`). To read the block, call `extract` with the same `select` and `view: "lean"`, not the file.
-Recipe 15.
+open by address (`#open`). `read` in the response says which lines are the design
+and markup: below them are only embedded resources. `check` in the response has ready calls for the file: `shot` to see it, `compare` for what changed; add `tab` only after you
+edit the file — right after `extract` it always matches. Recipe 15.
 
 ### `try`: try our CSS on the live site
 
@@ -549,7 +586,7 @@ One object is one action, in order:
 | `{"click": ".sel"}` / `{"click": "@4"}` | click by selector / by number from `outline` |
 | `{"click": {"text": "Analytics", "within": "main", "role": "tab"}}` | click by text: among matches, `role` first, then tabs and buttons; menu links, header and footer last; a tie is an error with a list; `nth` picks which one; `contains` matches a substring; `timeout` waits for it to appear |
 | `{"click": …, "input": "cdp"}` | a real mouse (isTrusted), for lists that do not open on a programmatic click |
-| `{"hover": ".sel"}` | hover with a real mouse (isTrusted): menus on `mouseenter` (rc-menu, Radix) open |
+| `{"hover": ".sel"}` / `"@4"` / `{"text": "Product", "within": "nav", "role": "button"}` | same targets as click; a real mouse (isTrusted): menus on `mouseenter` (rc-menu, Radix) open |
 | `{"freeze": true}` | freeze immediately, in the same command (bridge): with `[{"hover": "@6"}, {"freeze": true}]` a menu that closes itself after a second has no time to close. A separate `freeze` call is too late for it. It lasts after the command until `freeze {"on": false}`. `setTimeout` in your `eval` code still runs; the page's own timers stand still |
 | `{"freeze": true}` in own Chrome (`serve`) | animations pause and focus is emulated until the end of that command; the mouse never leaves in own Chrome, so hovers hold anyway. A separate `freeze` call there only returns a hint |
 | `{"type": ".sel", "text": "…"}` | type text with real input: a click on the field and an insert, as from a keyboard. A plain field gets its text replaced; an editor (contenteditable: Slate, Lexical, ProseMirror) gets it at the caret. A selector on a wrapper — the field inside is used. The field did not take the text — `⚠` in the response. `"input": "cdp"` — real input for a plain field too |
@@ -558,7 +595,7 @@ One object is one action, in order:
 | `{"expect": {"selector": "button.active", "text": "WR"}}` | wrong state → an error instead of a snapshot of the initial state; the last `expect` of a series is checked again at the moment of the snapshot |
 | `{"idle": 500}` | network is quiet: 500 ms without new loads, no longer than 15 s |
 | `{"scroll": "end"}` / `{"scroll": ".sel"}` | scroll to the end while content keeps loading (`in`: a scroll area of its own) / to an element |
-| `{"eval": "js"}` | run code; the value goes to `evals` in the response |
+| `{"eval": "js"}` | run code; the value goes to `evals` in the response, in `act` — a line `eval: …` (up to 2000 characters; not through extension 1.0.0); top-level `await` and `return` work, as in `eval` |
 | `{"hide": ".cookie"}` | remove a node from the `page` file |
 | `{"width": 1920, "height": 1080, "dpr": 2}` | window size until the command ends (in MCP `viewport` is easier) |
 

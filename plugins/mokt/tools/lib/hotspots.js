@@ -15,6 +15,35 @@ function pageHotspots(o) {
   const INTERACTIVE = 'a[href],button,input,select,textarea,summary,[role=button],[role=tab],[role=link],[role=menuitem],[role=option],[role=checkbox],[role=switch]'
   const inScope = (e) => scope.contains(e)
 
+  const GROUP = '[role=tablist],[role=menu],[role=menubar],[role=listbox],[role=radiogroup],[role=toolbar],[role=tree],[role=treegrid],[role=grid]'
+  const stops = new Set(), around = new Set(), reached = new Set()
+  const gather = (root) => {
+    for (const e of root.querySelectorAll('*')) {
+      if (e.tabIndex >= 0 && !e.matches(':disabled') && !e.closest('[inert]') && e.checkVisibility({ visibilityProperty: true })) {
+        stops.add(e); if (e.localName === 'a' && e.href) reached.add(e.href)
+        for (let p = e.parentNode; p && !around.has(p); p = p.parentNode || p.host) around.add(p)
+      }
+      if (e.shadowRoot) gather(e.shadowRoot)
+    }
+  }
+  gather(document)
+  const isStop = (e) => stops.has(e), stopIn = (e) => around.has(e)
+  const unknown = (e) => [e, ...e.querySelectorAll('*')].some((x) => x.localName.includes('-') && !x.shadowRoot && customElements.get(x.localName) && !x.childElementCount)
+  const roving = (e) => {
+    const item = e.closest('[tabindex]') || e, group = item.closest(GROUP)
+    if (group && (stopIn(group) || isStop(group) || group.matches('[role=menu],[role=listbox]') || group.hasAttribute('aria-activedescendant'))) return true
+    return item.hasAttribute('tabindex') && !!item.parentElement && [...item.parentElement.children].some((x) => x !== item && x.tagName === item.tagName && x.getAttribute('tabindex') === '0')
+  }
+  const skipped = (e) => {
+    if (e.closest('[inert]') || e.matches(':disabled,[aria-disabled=true]')) return false
+    if (!e.checkVisibility({ visibilityProperty: true })) return false
+    for (let p = e; p && p !== document.body; p = p.parentElement) if (isStop(p) || (p.localName === 'label' && p.control && isStop(p.control))) return false
+    if (stopIn(e) || unknown(e) || roving(e)) return false
+    const a = e.closest('a[href]')
+    return !(a && reached.has(a.href))
+  }
+  const noTab = (els) => { const bad = els.filter(skipped), n = bad.length; return !n ? '' : n === els.length ? ' · Tab skips it' + (n > 1 ? ' (all ' + n + ')' : '') : ' · Tab skips ' + n + ' of ' + els.length + ': ' + bad.slice(0, 3).map(ref).join(', ') + (n > 3 ? ', …' : '') }
+
   const REVEAL = /^(opacity|visibility|display|transform|scale|translate|max-height|height|max-width|width|clip-path|clip|pointer-events|z-index|top|left|right|bottom|inset)$/
   const hover = new Map()
   const STATE = /(?<!\\):(hover|focus-within|focus-visible|focus)(?![\w-])/
@@ -99,7 +128,8 @@ function pageHotspots(o) {
     const what = rec.rest ? (rec.targets[0] ? short(rec.targets[0]) + (rec.hiddenTargets ? ' (hidden now)' : '') : rec.rest) : 'itself'
     const line = short(el) + (rec.els.length > 1 ? ' ×' + rec.els.length : '') + ' ' + ref(el) + (label(el) ? ' "' + label(el) + '"' : '') + ' → ' + what + ' (' + [...(rec.reveal.size ? rec.reveal : rec.props)].slice(0, 4).join(', ') + ')' + (rec.state === 'focus' ? ' · focus' : '')
     const reveals = rec.rest && (rec.hiddenTargets || rec.reveal.size)
-    ;(reveals ? showing : styling).push({ line, n: rec.els.length, hidden: rec.hiddenTargets })
+    const lost = rec.state === 'hover' && rec.rest && rec.hiddenTargets ? noTab(rec.els) : ''
+    ;(reveals ? showing : styling).push({ line: line + lost, n: rec.els.length, hidden: rec.hiddenTargets })
   }
   showing.sort((a, b) => b.hidden - a.hidden || b.n - a.n)
 
@@ -113,9 +143,7 @@ function pageHotspots(o) {
     const g = cursorGroups.get(key) || { els: [], cursor: c.split(',').pop().trim() }
     g.els.push(e); cursorGroups.set(key, g)
   }
-  const FOCUS = 'a[href],button,input,select,textarea,summary,label,[tabindex],[contenteditable]'
-  const noTab = (e, c) => (/pointer$/.test(c) && !e.closest(FOCUS) && !e.querySelector(FOCUS) ? ' · Tab skips it' : '')
-  const cursors = [...cursorGroups.values()].sort((a, b) => b.els.length - a.els.length).map((g) => short(g.els[0]) + (g.els.length > 1 ? ' ×' + g.els.length : '') + ' ' + ref(g.els[0]) + ' · cursor ' + g.cursor + (label(g.els[0]) ? ' "' + label(g.els[0]) + '"' : '') + (g.els[0].hasAttribute('onclick') ? ' · onclick' : '') + noTab(g.els[0], g.cursor))
+  const cursors = [...cursorGroups.values()].sort((a, b) => b.els.length - a.els.length).map((g) => short(g.els[0]) + (g.els.length > 1 ? ' ×' + g.els.length : '') + ' ' + ref(g.els[0]) + ' · cursor ' + g.cursor + (label(g.els[0]) ? ' "' + label(g.els[0]) + '"' : '') + (g.els[0].hasAttribute('onclick') ? ' · onclick' : '') + (/pointer$/.test(g.cursor) ? noTab(g.els) : ''))
 
   const tips = []
   for (const e of scope.querySelectorAll('[title],[data-tooltip],[data-tip],[data-title],[data-original-title]')) {
@@ -130,10 +158,19 @@ function pageHotspots(o) {
     if (!vis(e)) continue
     const st = e.getAttribute('aria-expanded'), ctl = e.getAttribute('aria-controls'), hp = e.getAttribute('aria-haspopup')
     const list = o.compact && (hp === 'menu' || hp === 'true' || e.closest('nav,[role=navigation],[role=menubar]')) ? menus : opens
-    list.push(short(e) + ' ' + ref(e) + (label(e) ? ' "' + label(e) + '"' : '') + (hp && hp !== 'true' ? ' → ' + hp : ctl ? ' → #' + ctl : ' → expands') + (st ? ' [' + (st === 'true' ? 'open' : 'closed') + ']' : ''))
+    list.push(short(e) + ' ' + ref(e) + (label(e) ? ' "' + label(e) + '"' : '') + (hp && hp !== 'true' ? ' → ' + hp : ctl ? ' → #' + ctl : ' → expands') + (st ? ' [' + (st === 'true' ? 'open' : 'closed') + ']' : '') + noTab([e]))
   }
 
   opens.unshift(...menus)
+
+  const listed = new Set([...cursorGroups.values()].flatMap((g) => g.els))
+  const lostGroups = new Map()
+  for (const e of scope.querySelectorAll(INTERACTIVE + ',[onclick]')) {
+    if (listed.has(e) || e.matches('[aria-haspopup]:not([aria-haspopup=false]),[aria-expanded],[aria-controls],details > summary') || !vis(e) || !skipped(e)) continue
+    if (e.parentElement && e.parentElement.closest('[aria-hidden=true]') && !label(e)) continue
+    const k = short(e); (lostGroups.get(k) || lostGroups.set(k, []).get(k)).push(e)
+  }
+  const lostLines = [...lostGroups.values()].map((els) => short(els[0]) + (els.length > 1 ? ' ×' + els.length : '') + ' ' + ref(els[0]) + (label(els[0]) ? ' "' + label(els[0]) + '"' : ''))
 
   const PROPS = ['onMouseEnter', 'onPointerEnter', 'onMouseOver', 'onPointerOver']
   const listened = document.documentElement.hasAttribute('data-mg-ev-read')
@@ -160,16 +197,17 @@ function pageHotspots(o) {
   const jsHover = [...jsGroups.values()].sort((a, b) => b.popup - a.popup || a.link - b.link)
   const jsLines = jsHover.map((g) => short(g.els[0]) + (g.els.length > 1 ? ' ×' + g.els.length : '') + ' ' + ref(g.els[0]) + (label(g.els[0]) ? ' "' + label(g.els[0]) + '"' : '') + ' · ' + g.how.join(', ') + (g.react ? ' (React)' : ''))
 
-  const sec = (title, list) => (list.length ? [title + ' (' + list.length + '):', ...list.slice(0, MAX).map((x) => '  ' + (x.line || x)), ...(list.length > MAX ? ['  … ' + (list.length - MAX) + ' more'] : [])] : [])
-  const total = showing.length + jsLines.length + cursors.length + tips.length + opens.length
+  const sec = (title, list) => (list.length ? [title + ' (' + list.length + '):', ...list.slice(0, MAX).map((x) => '  ' + (x.line || x)), ...(list.length > MAX ? ['  … ' + (list.length - MAX) + ' more — hotspots with max:' + list.length] : [])] : [])
+  const total = showing.length + jsLines.length + cursors.length + tips.length + opens.length + lostLines.length
   const text = [
-    'hotspots: ' + total + ' (hover shows ' + showing.length + ' · js hover ' + jsLines.length + ' · cursor ' + cursors.length + ' · tooltips ' + tips.length + ' · expands ' + opens.length + (styling.length ? ' · hover restyles ' + styling.length : '') + ')'
+    'hotspots: ' + total + ' (hover shows ' + showing.length + ' · js hover ' + jsLines.length + ' · cursor ' + cursors.length + ' · tooltips ' + tips.length + ' · expands ' + opens.length + (lostLines.length ? ' · Tab skips ' + lostLines.length : '') + (styling.length ? ' · hover restyles ' + styling.length : '') + ')'
       + (foreign ? ' · stylesheets from other domains not read: ' + foreign : '')
       + (listened ? '' : ' · event listeners not read (reload the Mokt extension), React handlers only'),
     ...sec('hover shows', showing),
     ...sec('js hover', jsLines),
     ...sec('expands', opens),
     ...sec('pointer cursor, not a button', cursors),
+    ...sec('controls Tab skips', lostLines),
     ...sec('tooltips', tips),
     ...(o.styling ? sec('hover restyles', styling) : []),
   ].join('\n')
@@ -186,7 +224,7 @@ function pageHotspots(o) {
     const lines = []
     let shown = 0
     for (const [kind, items, limit] of [['expands', opens, 2], ['hover shows', showing, 1],
-      ['js hover', jsLines, 1], ['cursor', cursors, 1], ['tooltips', tips, 1]]) {
+      ['js hover', jsLines, 1], ['cursor', cursors, 1], ['Tab skips', lostLines, 1], ['tooltips', tips, 1]]) {
       for (const item of items.slice(0, limit)) {
         lines.push('  ' + kind + ': ' + (item.line || item))
         shown++

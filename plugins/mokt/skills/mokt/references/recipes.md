@@ -24,7 +24,7 @@ A site page as a single file that you refine and show to developers.
    of images — `assets: "files"`, otherwise you get 100 MB of base64.
 3. Look at `losses` in the response: Mokt has already compared the stand with the site. `found: 0` means everything
    it checked carried over (content that never appeared on the live page is not checked; `skipped` is not success); otherwise the reasons, per element, are in `_src-<name>.losses.json`.
-4. Check the rest of the response, not the HTML: `blocked` — a Cloudflare challenge page, capture again later; `failed` — 404s
+4. Check the rest of the response, not the HTML: `blocked` — the site did not let the page through: stop, see [troubleshooting.md](troubleshooting.md); `failed` — 404s
    on the site itself (icons, avatars) — this is normal; a small size (< 200 KB for a page that usually weighs
    megabytes) — something is wrong.
 5. Open the file and compare it with the site by eye (or take a `shot` of the same page next to it).
@@ -143,8 +143,8 @@ A site behind Cloudflare Access or with a code from email — the person logs in
 
 ## 7. The site blocks automated Chrome
 
-Mokt's own Chrome (`--serve`) runs with the automation flag, and some sites stop it ("Just a
-moment"). Then use the bridge: the commands run through the extension in the person's normal Chrome.
+Some sites do not let automated browsers in ("Just a moment", a captcha). Stop and tell the person which page it is
+and what it shows. Do not retry, solve the check or switch browsers on your own ([sites.md](sites.md#traps)).
 
 ## 8. Move a stand to Figma
 
@@ -298,11 +298,11 @@ bring it back in one go." Mokt also notices it: a reply line `note: … Offer on
 Not for a single change, and not when the component already has a fast place to edit
 (Storybook, a hot-reloading route) — edit there. Behaviour (input, focus, requests) stays in the app.
 
-1. `extract` with `snippet: true`, `select`, `name` — one file `<name>.mokt.html`, no network. Add `states` only for
+1. `extract` with `snippet: true`, `select`, `name` — one file (`path` in the response), no network. Add `states` only for
    the states you will change: `states: [{"name":"Open","steps":[{"click":"@7"}]}, {"name":"Hover","hover":".buy"}]`.
    If the reply has `notEmbedded`, those resources are not inside the file.
 2. Edit the file, or hand it over. Styles and the component come first; other states are `<template>` copies after
-   the component; fonts and images are at the end — leave them.
+   the component; fonts and images are at the end — leave them. There is nothing to strip before handing it over.
 3. Your own edit: move the changes into the project's styles and markup (not the snippet's HTML) and look at the
    result in the app. That is the whole loop.
 

@@ -76,7 +76,8 @@ else if (argv[0] && argv[1]) plan = { url: argv[0], width: WIDTH || 1440, states
 else { console.error(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 20).join('\n')); process.exit(1) }
 
 const SNAPSHOT = fs.readFileSync(path.join(ROOT, 'dist/html-snapshot.js'), 'utf8')
-const PAGE_JS = fs.readFileSync(path.join(ROOT, 'extension/src/page.js'), 'utf8')
+const { SECRET_JS, quiet } = require('./lib/secret.js')
+const PAGE_JS = SECRET_JS + '\n' + fs.readFileSync(path.join(ROOT, 'extension/src/page.js'), 'utf8')
 const { moktAssemble } = require(path.join(ROOT, 'extension/page-assemble.js'))
 const { fixSpriteIds } = require(path.join(__dirname, 'lib/svg-ids.js'))
 const VERSION = 'ir-capture (Mokt v' + JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/version.json'), 'utf8')).version + ')'
@@ -191,6 +192,29 @@ async function markListeners(cdp) {
   await evaluate(cdp, 'document.documentElement.setAttribute("data-mg-ev-read", "")')
 }
 const UNMARK_LISTENERS = 'document.documentElement.removeAttribute("data-mg-ev-read"), document.querySelectorAll("[data-mg-ev]").forEach((e) => e.removeAttribute("data-mg-ev"))'
+async function withClosed(cdp, on, fn) {
+  if (!on) return fn()
+  await markClosed(cdp).catch(() => evaluate(cdp, 'delete window.__mgClosed').catch(() => {}))
+  try { return await fn() } finally { await evaluate(cdp, 'delete window.__mgClosed').catch(() => {}) }
+}
+async function markClosed(cdp) {
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'document' })
+  const { node } = await cdp.send('DOM.describeNode', { objectId: result.objectId, depth: -1, pierce: true })
+  const ids = closedHosts(node)
+  const refs = await Promise.all(ids.flat().map((backendNodeId) => cdp.send('DOM.resolveNode', { backendNodeId })))
+  await evaluate(cdp, 'window.__mgClosed = new Map(), true')
+  await Promise.all(ids.map((_x, i) => cdp.send('Runtime.callFunctionOn', { objectId: refs[2 * i].object.objectId, functionDeclaration: 'function (sr) { window.__mgClosed.set(this, sr) }', arguments: [{ objectId: refs[2 * i + 1].object.objectId }] })))
+  for (const r of [{ object: result }, ...refs]) cdp.send('Runtime.releaseObject', { objectId: r.object.objectId }).catch(() => {})
+}
+function closedHosts(root) {
+  const out = [], stack = [root]
+  while (stack.length) {
+    const n = stack.pop()
+    for (const sr of n.shadowRoots || []) if (sr.shadowRootType !== 'user-agent') { if (sr.shadowRootType === 'closed') out.push([n.backendNodeId, sr.backendNodeId]); stack.push(sr) }
+    for (const c of n.children || []) stack.push(c)
+  }
+  return out
+}
 async function goto(cdp, url) {
   let h
   const loaded = new Promise((res) => { h = (m) => { if (m.method === 'Page.loadEventFired') res() }; cdp.on(h) })
@@ -246,6 +270,11 @@ const TYPED_JS = (text) => `(() => { const t = ${JSON.stringify(text)}; if (!t) 
   if (!e || e === document.body) return 'type: no field has focus after typing — the text may have gone nowhere'
   const v = typeof e.value === 'string' ? e.value : e.isContentEditable ? e.innerText : ''
   return v.includes(t) ? '' : 'type: the field does not contain the typed text afterwards — the site may have ignored the input' })()`
+async function beyondWindow(cdp, c) {
+  if (!c) return false
+  const [x, y, w, h] = await evaluate(cdp, '[scrollX, scrollY, innerWidth, innerHeight]')
+  return c.x < x - 0.5 || c.y < y - 0.5 || c.x + c.width > x + w + 0.5 || c.y + c.height > y + h + 0.5
+}
 async function step(cdp, s) {
   if (s.click) {
     const p = typeof s.click === 'string' && !s.timeout ? await center(cdp, s.click) : await centerBy(cdp, s.click, s.click.timeout || s.timeout || 10000)
@@ -253,7 +282,7 @@ async function step(cdp, s) {
   }
   else if (s.expect) { await centerBy(cdp, s.expect, s.expect.timeout || s.timeout || 5000).catch((e) => { throw /timed out waiting/.test(e.message) ? new Error('expect: not found ' + JSON.stringify(s.expect)) : e }) }
   else if (s.wait !== undefined && typeof s.wait === 'object') { await centerBy(cdp, s.wait, s.wait.timeout || 10000) }
-  else if (s.hover) { await mouse(cdp, 'mouseMoved', await center(cdp, s.hover)) }
+  else if (s.hover) { await mouse(cdp, 'mouseMoved', typeof s.hover === 'string' && !s.timeout ? await center(cdp, s.hover) : await centerBy(cdp, s.hover, s.hover.timeout || s.timeout || 10000)) }
   else if (s.type) {
     await waitFor(cdp, s.type)
     const p = await evaluate(cdp, TYPE_TARGET_JS(s.type))
@@ -268,7 +297,8 @@ async function step(cdp, s) {
   else if (s.reveal) { await pageCall(cdp, 'moktReveal(' + (+s.timeout || 0) + ')') }
   else if (s.scroll === 'end') { await pageCall(cdp, 'moktScrollEnd(' + q(s.in || null) + ', ' + (+s.timeout || 0) + ')') }
   else if (s.scroll) { await center(cdp, s.scroll) }
-  else if (s.eval) { const v = await evaluate(cdp, s.eval); if (v !== undefined) (cdp.evals = cdp.evals || []).push(v) }
+  else if (s.eval) { const v = await withClosed(cdp, s.closed, () => evalRepl(cdp, s.eval));
+    if (v !== undefined) (cdp.evals = cdp.evals || []).push(v) }
   else if (s.width || s.height) {
     const [vw, vh] = await evaluate(cdp, '[innerWidth, innerHeight]')
     cdp.metrics = { width: s.width || vw, height: s.height || vh, deviceScaleFactor: s.dpr || 1, mobile: false }
@@ -281,7 +311,7 @@ async function step(cdp, s) {
   }
   else if (s.hide) { return }
   else if (s.wait !== undefined) { if (typeof s.wait === 'number') await sleep(s.wait); else await waitFor(cdp, s.wait) }
-  else throw new Error('unknown step ' + JSON.stringify(s))
+  else throw new Error('unknown step ' + quiet(s))
   const quick = s.eval || s.expect || s.wait !== undefined || s.reveal
   await sleep(s.pause ?? (quick ? 0 : 250))
 }
@@ -536,7 +566,8 @@ async function runStates(cdp, plan, out, log) {
       for (const s of st.steps || []) await step(cdp, s)
       await settle(cdp)
       const r = await capture(cdp, st.select)
-      const shot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: r.rect.x, y: r.rect.y, width: Math.max(1, r.rect.w), height: Math.max(1, r.rect.h), scale: 1 } })
+      const clip = { x: r.rect.x, y: r.rect.y, width: Math.max(1, r.rect.w), height: Math.max(1, r.rect.h), scale: 1 }
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: await beyondWindow(cdp, clip), clip })
       index.push(writeState(out, name, r, shot.data, r.rect, Date.now() - t0))
     } catch (e) {
       index.push(name + ' · ERROR: ' + e.message)
@@ -669,8 +700,10 @@ async function serve() {
       if (route === '/goto') { await goto(cdp, body.url); return { url: await evaluate(cdp, 'location.href') } }
       if (route === '/eval') {
         if (body.listeners) await markListeners(cdp).catch(() => {})
-        try { return evalOut(await evalRepl(cdp, body.js || body.eval || '')) }
-        finally { if (body.listeners) await evaluate(cdp, UNMARK_LISTENERS).catch(() => {}) }
+        try { return evalOut(await withClosed(cdp, body.closed, () => evalRepl(cdp, body.js || body.eval || ''))) }
+        finally {
+          if (body.listeners) await evaluate(cdp, UNMARK_LISTENERS).catch(() => {})
+        }
       }
       if (route === '/steps') {
         if (body.url) await goto(cdp, body.url)
@@ -687,7 +720,8 @@ async function serve() {
         const info = await evalRepl(cdp, body.prep || 'null')
         try {
           const dpr = await evaluate(cdp, 'devicePixelRatio'), c = info && info.clip
-          const cap = async () => (await cdp.send('Page.captureScreenshot', Object.assign({ format: 'png', captureBeyondViewport: true, fromSurface: true },
+          const beyond = await beyondWindow(cdp, c)
+          const cap = async () => (await cdp.send('Page.captureScreenshot', Object.assign({ format: 'png', captureBeyondViewport: beyond, fromSurface: true },
             c ? { clip: { x: c.x, y: c.y, width: c.width, height: c.height, scale: (body.scale || dpr) / dpr } } : {}))).data
           let r = null
           for (let i = 1; i <= 6; i++) {
@@ -710,7 +744,8 @@ async function serve() {
         const info = await evalRepl(cdp, body.prep || 'null')
         try {
           const dpr = await evaluate(cdp, 'devicePixelRatio'), c = info && info.clip
-          const shot = await cdp.send('Page.captureScreenshot', Object.assign({ format: 'png', captureBeyondViewport: true, fromSurface: true },
+          const beyond = await beyondWindow(cdp, c)
+          const shot = await cdp.send('Page.captureScreenshot', Object.assign({ format: 'png', captureBeyondViewport: beyond, fromSurface: true },
             c ? { clip: { x: c.x, y: c.y, width: c.width, height: c.height, scale: (body.scale || dpr) / dpr } } : {}))
           return { png: shot.data, info, dpr: body.scale || dpr }
         } finally { await evaluate(cdp, 'window.__mgShotUndo && window.__mgShotUndo()').catch(() => {}) }
@@ -813,7 +848,7 @@ async function serve() {
       ;(async () => {
         try {
           const body = raw.trim() ? JSON.parse(raw) : {}
-          if (route !== '/tabs') say(route + ' ' + raw.slice(0, 120))
+          if (route !== '/tabs') say(route + ' ' + quiet(body).slice(0, 120))
           inflight++
           let out
           try { out = await queued(route, body) } finally { inflight--; touch() }
