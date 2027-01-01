@@ -60,24 +60,24 @@ A copy is exact when a script finds no difference from the live page in 10 check
 
 | Model | Time without | Time with Mokt | Exact without | Exact with Mokt |
 | :-- | --: | --: | --: | --: |
-| Haiku 5.5 | 6 min 02 s | **38 s** | 0 of 3 | **3 of 3** |
-| Sonnet 5.5 | **1 min 14 s** | 2 min 19 s | 0 of 3 | **1 of 3** |
-| Sonnet 5.6 | 3 min 44 s | **54 s** | 2 of 3 | **3 of 3** |
-| Opus 5.5 | 3 min 02 s | **36 s** | 0 of 3 | **3 of 3** |
-| Opus 5.6 | 3 min 40 s | **1 min 01 s** | 3 of 3 | 3 of 3 |
-| Fable 5.2 | 5 min 25 s | **33 s** | 3 of 3 | 3 of 3 |
-| GPT-6 Luna | 29 s | **28 s** | 0 of 3 | 0 of 3 |
-| GPT-6.1 Terra | 43 s | **28 s** | 0 of 3 | **3 of 3** |
-| GPT-6.2 Sol | **37 s** | 2 min 02 s | 0 of 3 | **3 of 3** |
-| GPT-6.3 Astra | 1 min 54 s | **1 min 26 s** | 0 of 3 | **1 of 3** |
+| Haiku 5.5 | 4 min 38 s | **21 s** | 0 of 3 | **3 of 3** |
+| Sonnet 5.5 | 59 s | **32 s** | 0 of 3 | **3 of 3** |
+| Sonnet 5.6 | 3 min 44 s | **31 s** | 2 of 3 | **3 of 3** |
+| Opus 5.5 | 3 min 48 s | **28 s** | 0 of 3 | **3 of 3** |
+| Opus 5.6 | 4 min 38 s | **46 s** | 3 of 3 | 3 of 3 |
+| Fable 5.2 | 6 min 06 s | **37 s** | 2 of 3 | **3 of 3** |
+| GPT-6 Luna | 2 min 18 s | **30 s** | 0 of 3 | **3 of 3** |
+| GPT-6.1 Terra | 1 min 17 s | **29 s** | 0 of 3 | **3 of 3** |
+| GPT-6.2 Sol | 2 min 22 s | **38 s** | 3 of 3 | 3 of 3 |
+| GPT-6.3 Astra | 1 min 29 s | **36 s** | 0 of 3 | **3 of 3** |
 
-Mokt did not always help: Sonnet 5.5 and GPT-6.2 Sol were slower with it, and GPT-6 Luna was exact in 0 of 3.
-Mokt 1.1.3, December 2026, median time. [Full results](https://mokt.dev/benchmark/), with cost and tokens.
+With Mokt all 30 copies were exact, without it 10 of 30. Opus 5.6 and GPT-6.2 Sol made every copy exactly without Mokt too: there it saved time and tokens.
+Mokt 1.1.5, January 2027, median time. [Full results](https://mokt.dev/benchmark/), with cost and tokens.
 
 <details>
 <summary>How the runs were counted</summary>
 
-GPT-6.2 Sol declined to make an exact copy in two runs without Mokt. With Mokt connected, Sol and Astra did not call it in two of their three runs each. Those runs are counted too.
+60 runs, one at a time. One pair of GPT-6.1 Terra runs was repeated because the computer was overloaded; all other runs count as they came.
 </details>
 
 ## Why Mokt
